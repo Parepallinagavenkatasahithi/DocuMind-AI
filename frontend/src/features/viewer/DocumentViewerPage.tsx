@@ -194,7 +194,7 @@ export const DocumentViewerPage: React.FC = () => {
               </div>
               <div className="flex justify-between py-1 border-b border-warm-border/40">
                 <span>Classification Score</span>
-                <span className="text-status-success font-semibold">{int(document.classification_confidence * 100)}%</span>
+                <span className="text-status-success font-semibold">{Math.round(document.classification_confidence * 100)}%</span>
               </div>
             </div>
           </div>

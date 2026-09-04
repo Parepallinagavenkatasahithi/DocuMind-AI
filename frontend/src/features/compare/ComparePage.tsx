@@ -114,7 +114,7 @@ export const ComparePage: React.FC = () => {
           <div className="bg-warm-surface border border-warm-border rounded-xl p-5 shadow-sm space-y-2 text-xs">
             <div className="flex justify-between items-center border-b border-warm-border pb-2">
               <span className="font-bold text-warm-text text-sm">Comparison Summary</span>
-              <span className="text-olive font-bold text-xs">Similarity Score: {int(comparisonResult.similarity_score * 100)}%</span>
+              <span className="text-olive font-bold text-xs">Similarity Score: {Math.round(comparisonResult.similarity_score * 100)}%</span>
             </div>
             <p className="text-warm-text leading-relaxed">{comparisonResult.summary_of_differences}</p>
           </div>

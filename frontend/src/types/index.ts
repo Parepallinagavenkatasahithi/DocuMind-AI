@@ -134,8 +134,8 @@ export interface Conversation {
 }
 
 export interface KeyPoint {
-  title: str;
-  description: str;
+  title: string;
+  description: string;
   citation?: Citation;
 }
 

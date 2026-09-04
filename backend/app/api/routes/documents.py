@@ -25,6 +25,7 @@ from app.models.user import User
 from app.retrieval.embeddings.provider import get_embedding_provider
 from app.schemas.document import (
     DocumentCategoryUpdate,
+    DocumentChunkResponse,
     DocumentDetailResponse,
     DocumentRename,
     DocumentResponse,
@@ -207,11 +208,31 @@ async def get_document_detail(
     chk_stmt = select(DocumentChunk).where(DocumentChunk.document_id == doc.id).order_by(DocumentChunk.chunk_index.asc()).limit(20)
     chk_res = await db.execute(chk_stmt)
     chunks = chk_res.scalars().all()
+    ver_resps = [DocumentVersionResponse.model_validate(v) for v in versions]
+    chk_resps = [DocumentChunkResponse.model_validate(c) for c in chunks]
 
-    resp = DocumentDetailResponse.model_validate(doc)
-    resp.versions = [DocumentVersionResponse.model_validate(v) for v in versions]
-    resp.chunks_preview = chunks
-    return resp
+    return DocumentDetailResponse(
+        id=doc.id,
+        workspace_id=doc.workspace_id,
+        owner_id=doc.owner_id,
+        title=doc.title,
+        filename=doc.filename,
+        file_type=doc.file_type,
+        file_size_bytes=doc.file_size_bytes,
+        file_hash=doc.file_hash,
+        status=doc.status,
+        status_message=doc.status_message,
+        category=doc.category,
+        classification_confidence=doc.classification_confidence,
+        current_version_number=doc.current_version_number,
+        page_count=doc.page_count,
+        chunk_count=doc.chunk_count,
+        is_archived=doc.is_archived,
+        created_at=doc.created_at,
+        updated_at=doc.updated_at,
+        versions=ver_resps,
+        chunks_preview=chk_resps,
+    )
 
 
 @router.get("/{document_id}/download")

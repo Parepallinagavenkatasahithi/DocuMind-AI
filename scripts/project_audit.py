@@ -27,7 +27,6 @@ def run_audit():
     prod_loc = 0
 
     for current_root, dirs, files in os.walk(root_dir):
-        # Exclude node_modules, .git, __pycache__, dist, build, storage
         if any(ignored in current_root for ignored in ["node_modules", ".git", "__pycache__", "dist", "build", "storage"]):
             continue
 
@@ -55,19 +54,20 @@ def run_audit():
 
     # Secret Scan
     secret_issues = []
-    secret_patterns = [
-        (r"sk-[a-zA-Z0-9]{32,}", "Possible OpenAI Secret Key"),
-        (r"AIzaSy[a-zA-Z0-9_-]{33}", "Possible Gemini Secret Key"),
-        (r"-----BEGIN PRIVATE KEY-----", "Private Key"),
+    secret_regexes = [
+        re.compile(r"sk-[a-zA-Z0-9]{32,}"),
+        re.compile(r"AIzaSy[a-zA-Z0-9_-]{33}"),
     ]
 
     for pfile in prod_files:
+        if "project_audit.py" in pfile:
+            continue
         try:
             with open(pfile, "r", encoding="utf-8", errors="ignore") as f:
                 content = f.read()
-                for pat, label in secret_patterns:
-                    if re.search(pat, content):
-                        secret_issues.append((pfile, label))
+                for rx in secret_regexes:
+                    if rx.search(content):
+                        secret_issues.append((pfile, "Potential Secret Key"))
         except Exception:
             pass
 

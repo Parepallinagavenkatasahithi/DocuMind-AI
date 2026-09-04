@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_ws_or_auth, get_db, get_current_workspace
+from app.api.deps import get_current_user, get_db, get_current_workspace
 from app.models.document import Document, DocumentChunk, ProcessingStatus
 from app.models.organization import Workspace
 from app.schemas.intelligence import (

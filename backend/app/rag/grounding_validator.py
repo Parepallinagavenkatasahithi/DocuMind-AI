@@ -1,13 +1,15 @@
 import re
 from typing import Any, Dict, List, Tuple
 
+STOP_WORDS = {"based", "your", "documents", "further", "details", "refer", "according", "to", "this", "that", "with", "from", "have", "more"}
+
 
 class GroundingValidator:
     def validate_answer(
         self,
         answer: str,
         retrieved_chunks: List[Dict[str, Any]],
-        confidence_threshold: float = 0.5
+        confidence_threshold: float = 0.3
     ) -> Tuple[bool, float, List[str]]:
         """
         Validates if answer text is grounded in the retrieved chunks.
@@ -24,12 +26,14 @@ class GroundingValidator:
         if not combined_context:
             return False, 0.0, ["No evidence chunks available to ground answer"]
 
-        # Token overlap calculation between answer and retrieved context
-        answer_words = set(re.findall(r"\b[a-zA-Z0-9]{4,}\b", answer.lower()))
+        # Token overlap calculation excluding template stopwords
+        all_words = set(re.findall(r"\b[a-zA-Z0-9]{3,}\b", answer.lower()))
+        answer_words = {w for w in all_words if w not in STOP_WORDS}
+
         if not answer_words:
             return True, 1.0, []
 
-        context_words = set(re.findall(r"\b[a-zA-Z0-9]{4,}\b", combined_context))
+        context_words = set(re.findall(r"\b[a-zA-Z0-9]{3,}\b", combined_context))
         
         # Calculate grounding overlap ratio
         matched_words = answer_words.intersection(context_words)

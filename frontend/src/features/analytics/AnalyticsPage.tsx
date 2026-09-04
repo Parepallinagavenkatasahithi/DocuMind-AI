@@ -82,7 +82,7 @@ export const AnalyticsPage: React.FC = () => {
                 <div className="w-full bg-warm-bg h-2 rounded-full overflow-hidden border border-warm-border/60">
                   <div
                     className="bg-olive h-full"
-                    style={{ width: `${Math.min(100, (cat.count / max(1, metrics.total_documents)) * 100)}%` }}
+                    style={{ width: `${Math.min(100, (cat.count / Math.max(1, metrics.total_documents)) * 100)}%` }}
                   ></div>
                 </div>
               </div>
