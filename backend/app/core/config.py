@@ -1,0 +1,48 @@
+from typing import List, Optional
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    PROJECT_NAME: str = "DocuMind AI"
+    VERSION: str = "1.0.0"
+    API_V1_STR: str = "/api"
+    ENVIRONMENT: str = "development"
+    DEBUG: bool = True
+
+    # Database Settings
+    DATABASE_URL: str = "sqlite+aiosqlite:///./documind.db"
+    REDIS_URL: Optional[str] = "redis://localhost:6379/0"
+
+    # JWT Security Settings
+    SECRET_KEY: str = "documind_dev_secret_key_change_in_production_min32chars"
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+
+    # File Storage Settings
+    STORAGE_DIR: str = "./storage"
+    MAX_UPLOAD_SIZE_MB: int = 50
+
+    # LLM & Embedding Config
+    LLM_PROVIDER: str = "mock"  # mock | openai | gemini
+    EMBEDDING_PROVIDER: str = "mock"  # mock | openai | gemini | local
+    OPENAI_API_KEY: Optional[str] = None
+    GEMINI_API_KEY: Optional[str] = None
+
+    # Search & RAG Defaults
+    VECTOR_TOP_K: int = 5
+    HYBRID_SEARCH_WEIGHT: float = 0.5
+    CITATION_CONFIDENCE_THRESHOLD: float = 0.65
+
+    # CORS Configuration
+    CORS_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173"]
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore"
+    )
+
+
+settings = Settings()
