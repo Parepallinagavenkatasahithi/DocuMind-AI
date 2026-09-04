@@ -1,0 +1,16 @@
+MASTER SERVICE LEVEL AGREEMENT (SLA)
+
+PARTIES
+This Master Service Level Agreement ("Agreement") is entered into as of January 15, 2026, by and between CloudScale Solutions Inc. ("Provider") and Acme Enterprise ("Client").
+
+SERVICE AVAILABILITY COMMITMENT
+Provider guarantees a Monthly Uptime Percentage of 99.9% for all production cloud infrastructure services. Monthly Uptime Percentage is calculated excluding scheduled maintenance windows. Scheduled maintenance must be announced at least 72 hours prior to execution and shall not exceed 4 hours per month.
+
+SERVICE CREDITS AND REMEDIES
+If Provider fails to meet the 99.9% Monthly Uptime Commitment, Client shall be eligible for Service Credits according to the following schedule:
+- Less than 99.9% but greater than 99.0%: 10% credit of monthly billing
+- Less than 99.0% but greater than 95.0%: 25% credit of monthly billing
+- Less than 95.0%: 50% credit of monthly billing
+
+TERMINATION CLAUSE
+Either party may terminate this Agreement without cause upon providing 60 days written notice to the non-terminating party. In the event of a material breach, the non-breaching party may terminate immediately if such breach is not cured within 14 days of written notification.
