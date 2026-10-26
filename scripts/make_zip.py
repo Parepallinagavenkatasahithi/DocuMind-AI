@@ -4,7 +4,7 @@ import zipfile
 root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 output_zip = os.path.abspath(os.path.join(root_dir, "..", "documind-ai.zip"))
 
-ignored_dirs = {"node_modules", ".git", "__pycache__", "dist", "build", ".pytest_cache", ".ruff_cache", ".mypy_cache", "storage", "venv", "env"}
+ignored_dirs = {"node_modules", "__pycache__", "dist", "build", ".pytest_cache", ".ruff_cache", ".mypy_cache", "storage", "venv", "env"}
 ignored_extensions = {".pyc", ".pyo", ".pyd", ".db", ".sqlite", ".sqlite3"}
 
 print(f"Creating zip package for Trainplex checker...")
