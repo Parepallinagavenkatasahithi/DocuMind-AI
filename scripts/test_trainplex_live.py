@@ -3,8 +3,6 @@ import sys
 import io
 import httpx
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
-
 def test_live():
     url = "https://train-plex-checker-bot-1--ttejaswar1234.replit.app/api/check"
     candidate_paths = [
