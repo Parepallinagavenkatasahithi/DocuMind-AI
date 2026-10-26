@@ -1,10 +1,12 @@
 from datetime import datetime
 from typing import Any, Dict, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from app.models.audit import AuditAction
 
 
 class AuditLogResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     workspace_id: Optional[str]
     user_id: Optional[str]
@@ -17,11 +19,10 @@ class AuditLogResponse(BaseModel):
     details: Dict[str, Any]
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-
 
 class NotificationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     user_id: str
     workspace_id: Optional[str]
@@ -32,11 +33,10 @@ class NotificationResponse(BaseModel):
     link_url: Optional[str]
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-
 
 class ReportResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     workspace_id: str
     title: str
@@ -46,5 +46,3 @@ class ReportResponse(BaseModel):
     created_by_id: Optional[str]
     created_at: datetime
 
-    class Config:
-        from_attributes = True

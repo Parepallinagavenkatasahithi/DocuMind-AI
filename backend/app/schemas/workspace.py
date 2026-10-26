@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from app.models.organization import WorkspaceRole
 from app.schemas.auth import UserResponse
 
@@ -11,14 +11,13 @@ class OrgCreate(BaseModel):
 
 
 class OrgResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     name: str
     slug: str
     domain: Optional[str]
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 class WorkspaceCreate(BaseModel):
@@ -27,15 +26,14 @@ class WorkspaceCreate(BaseModel):
 
 
 class WorkspaceResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     organization_id: str
     name: str
     slug: str
     description: Optional[str]
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 class WorkspaceMemberAdd(BaseModel):
@@ -48,6 +46,8 @@ class WorkspaceMemberUpdate(BaseModel):
 
 
 class WorkspaceMemberResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     workspace_id: str
     user_id: str
@@ -55,5 +55,3 @@ class WorkspaceMemberResponse(BaseModel):
     created_at: datetime
     user: Optional[UserResponse] = None
 
-    class Config:
-        from_attributes = True

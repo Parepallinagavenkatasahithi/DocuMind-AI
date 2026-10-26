@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from app.models.assistant import MessageRole
 from app.models.document import DocumentFileType
 
@@ -13,6 +13,8 @@ class ChatRequest(BaseModel):
 
 
 class CitationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     citation_number: int
     document_id: str
@@ -23,11 +25,10 @@ class CitationResponse(BaseModel):
     snippet: str
     relevance_score: float
 
-    class Config:
-        from_attributes = True
-
 
 class MessageResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     conversation_id: str
     role: MessageRole
@@ -37,11 +38,10 @@ class MessageResponse(BaseModel):
     citations: List[CitationResponse] = []
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-
 
 class ConversationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     workspace_id: str
     user_id: str
@@ -49,9 +49,6 @@ class ConversationResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     message_count: int = 0
-
-    class Config:
-        from_attributes = True
 
 
 class ConversationDetailResponse(ConversationResponse):
