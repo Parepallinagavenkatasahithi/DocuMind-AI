@@ -3,6 +3,13 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+import os
+
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+DEFAULT_DB_FILE = os.path.join(BASE_DIR, "documind.db").replace("\\", "/")
+DEFAULT_DB_URL = f"sqlite+aiosqlite:///{DEFAULT_DB_FILE}"
+
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "DocuMind AI"
     VERSION: str = "1.0.0"
@@ -11,7 +18,7 @@ class Settings(BaseSettings):
     DEBUG: bool = True
 
     # Database Settings
-    DATABASE_URL: str = "sqlite+aiosqlite:///./documind.db"
+    DATABASE_URL: str = DEFAULT_DB_URL
     REDIS_URL: Optional[str] = "redis://localhost:6379/0"
 
     # JWT Security Settings

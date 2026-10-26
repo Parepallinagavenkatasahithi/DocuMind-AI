@@ -40,8 +40,8 @@ export async function apiRequest<T>(
       const errData = await response.json();
       errorDetail = errData.detail || errorDetail;
     } catch {
-      if (response.status === 502 || response.status === 504) {
-        errorDetail = 'Backend proxy error. Please ensure FastAPI is running on http://127.0.0.1:8000.';
+      if (response.status === 500 || response.status === 502 || response.status === 504) {
+        errorDetail = `Backend server error (${response.status}). Please ensure FastAPI is running on http://127.0.0.1:8000.`;
       }
     }
     throw new Error(errorDetail);
