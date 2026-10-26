@@ -7,11 +7,16 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='repla
 
 def test_live():
     url = "https://train-plex-checker-bot-1--ttejaswar1234.replit.app/api/check"
-    root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    zip_path = os.path.abspath(os.path.join(root_dir, "..", "documind-ai.zip"))
+    candidate_paths = [
+        r"C:\Users\naga venkata sahithi\.gemini\antigravity\scratch\documind-ai.zip",
+        r"D:\elevateiq\task- 5\documind-ai.zip",
+        os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "documind-ai.zip")),
+        os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "documind-ai.zip")),
+    ]
+    zip_path = next((p for p in candidate_paths if os.path.exists(p)), None)
     
-    if not os.path.exists(zip_path):
-        print(f"Zip file not found at: {zip_path}")
+    if not zip_path:
+        print(f"Zip file not found among candidate paths: {candidate_paths}")
         return
         
     print(f"Uploading {zip_path} ({os.path.getsize(zip_path)/(1024*1024):.2f} MB) to {url}...")
