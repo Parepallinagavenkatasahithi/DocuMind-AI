@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from app.models.document import DocumentCategory, DocumentFileType, ProcessingStatus
 
 
@@ -18,6 +18,8 @@ class DocumentCategoryUpdate(BaseModel):
 
 
 class DocumentVersionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     document_id: str
     version_number: int
@@ -27,11 +29,10 @@ class DocumentVersionResponse(BaseModel):
     change_summary: Optional[str]
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-
 
 class DocumentChunkResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     document_id: str
     chunk_index: int
@@ -42,11 +43,10 @@ class DocumentChunkResponse(BaseModel):
     token_count: int
     chunk_metadata: Dict[str, Any]
 
-    class Config:
-        from_attributes = True
-
 
 class DocumentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     workspace_id: str
     owner_id: Optional[str]
@@ -66,8 +66,6 @@ class DocumentResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
 
 
 class DocumentDetailResponse(DocumentResponse):

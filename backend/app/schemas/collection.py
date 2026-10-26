@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.document import DocumentResponse
 
 
@@ -21,6 +21,8 @@ class CollectionDocumentAdd(BaseModel):
 
 
 class CollectionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     workspace_id: str
     name: str
@@ -29,9 +31,6 @@ class CollectionResponse(BaseModel):
     created_by_id: Optional[str]
     document_count: int = 0
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 class CollectionDetailResponse(CollectionResponse):

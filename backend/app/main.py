@@ -46,6 +46,7 @@ app.add_middleware(
 
 # Register API Routers
 app.include_router(health.router)
+app.include_router(health.router, prefix=f"{settings.API_V1_STR}/health")
 app.include_router(auth.router, prefix=settings.API_V1_STR)
 app.include_router(workspaces.router, prefix=settings.API_V1_STR)
 app.include_router(documents.router, prefix=settings.API_V1_STR)
