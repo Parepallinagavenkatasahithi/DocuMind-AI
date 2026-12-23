@@ -1,7 +1,10 @@
 import hashlib
-import numpy as np
+import re
 from abc import ABC, abstractmethod
 from typing import List
+
+import numpy as np
+
 from app.core.config import settings
 
 
@@ -9,39 +12,47 @@ class BaseEmbeddingProvider(ABC):
     @abstractmethod
     def embed_text(self, text: str) -> List[float]:
         """Generates an embedding vector for a single text string."""
-        pass
 
     @abstractmethod
     def embed_batch(self, texts: List[str]) -> List[List[float]]:
         """Generates embedding vectors for a batch of text strings."""
-        pass
 
 
 class MockEmbeddingProvider(BaseEmbeddingProvider):
-    """Deterministic 128-dimensional mock embedding provider for tests & keyless local runs."""
+    """Deterministic feature-hashed embedding provider preserving lexical similarity."""
+
     def __init__(self, dimension: int = 128):
         self.dimension = dimension
 
-    def _hash_vector(self, text: str) -> List[float]:
-        # Generate deterministic vector based on SHA256 of text
-        hasher = hashlib.sha256(text.encode("utf-8"))
-        seed = int(hasher.hexdigest()[:8], 16)
-        rng = np.random.RandomState(seed)
-        vec = rng.randn(self.dimension)
-        norm = np.linalg.norm(vec)
-        if norm > 0:
+    def _add_feature(self, vec: np.ndarray, feature: str, weight: float) -> None:
+        digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
+        h = int.from_bytes(digest, "little")
+        idx = h % self.dimension
+        sign = 1.0 if ((h >> 8) & 1) == 0 else -1.0
+        vec[idx] += sign * weight
+
+    def _embed(self, text: str) -> List[float]:
+        vec = np.zeros(self.dimension, dtype=np.float32)
+        lowered = (text or "").lower()
+        tokens = re.findall(r"\b[a-z0-9]+\b", lowered)
+        for token in tokens:
+            self._add_feature(vec, f"w:{token}", 2.0)
+            if len(token) >= 4:
+                for i in range(len(token) - 2):
+                    self._add_feature(vec, f"c:{token[i : i + 3]}", 0.5)
+        norm = float(np.linalg.norm(vec))
+        if norm > 0.0:
             vec = vec / norm
         return vec.tolist()
 
     def embed_text(self, text: str) -> List[float]:
-        return self._hash_vector(text)
+        return self._embed(text)
 
     def embed_batch(self, texts: List[str]) -> List[List[float]]:
-        return [self._hash_vector(t) for t in texts]
+        return [self._embed(t) for t in texts]
 
 
 def get_embedding_provider() -> BaseEmbeddingProvider:
     """Factory function returning active embedding provider."""
-    provider_name = settings.EMBEDDING_PROVIDER.lower()
-    # Default to Mock for dev and testing
+    _ = settings.EMBEDDING_PROVIDER.lower()
     return MockEmbeddingProvider()
