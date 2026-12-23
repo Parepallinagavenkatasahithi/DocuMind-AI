@@ -32,25 +32,20 @@ async def list_collections(
     current_ws: Workspace = Depends(get_current_workspace),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lists all collections in the active workspace."""
+    """Lists all collections in the active workspace with grouped document counts."""
     stmt = (
-        select(Collection)
+        select(Collection, func.count(CollectionDocument.id).label("doc_count"))
+        .outerjoin(CollectionDocument, CollectionDocument.collection_id == Collection.id)
         .where(Collection.workspace_id == current_ws.id)
+        .group_by(Collection.id)
         .order_by(Collection.created_at.desc())
     )
-    res = await db.execute(stmt)
-    collections = res.scalars().all()
+    rows = (await db.execute(stmt)).all()
 
     result = []
-    for col in collections:
-        doc_count_stmt = select(func.count(CollectionDocument.id)).where(
-            CollectionDocument.collection_id == col.id
-        )
-        doc_count_res = await db.execute(doc_count_stmt)
-        count = doc_count_res.scalar() or 0
-
+    for col, count in rows:
         c_resp = CollectionResponse.model_validate(col)
-        c_resp.document_count = count
+        c_resp.document_count = int(count or 0)
         result.append(c_resp)
 
     return result
@@ -105,9 +100,7 @@ async def get_collection_detail(
         Collection.id == collection_id,
         Collection.workspace_id == current_ws.id,
     )
-    res = await db.execute(stmt)
-    col = res.scalar_one_or_none()
-
+    col = (await db.execute(stmt)).scalar_one_or_none()
     if not col:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found.")
 
@@ -119,8 +112,7 @@ async def get_collection_detail(
             Document.workspace_id == current_ws.id,
         )
     )
-    doc_res = await db.execute(doc_stmt)
-    documents = doc_res.scalars().all()
+    documents = (await db.execute(doc_stmt)).scalars().all()
 
     resp = CollectionDetailResponse.model_validate(col)
     resp.document_count = len(documents)
@@ -143,9 +135,7 @@ async def add_documents_to_collection(
         Collection.id == collection_id,
         Collection.workspace_id == current_ws.id,
     )
-    res = await db.execute(stmt)
-    col = res.scalar_one_or_none()
-
+    col = (await db.execute(stmt)).scalar_one_or_none()
     if not col:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found.")
 
@@ -194,9 +184,7 @@ async def delete_collection(
         Collection.id == collection_id,
         Collection.workspace_id == current_ws.id,
     )
-    res = await db.execute(stmt)
-    col = res.scalar_one_or_none()
-
+    col = (await db.execute(stmt)).scalar_one_or_none()
     if not col:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found.")
 
