@@ -1,14 +1,21 @@
 import time
-from typing import List
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import get_current_user, get_current_workspace, get_db
 from app.audit.logger import AuditLogger
 from app.models.assistant import SearchQuery
 from app.models.audit import AuditAction
 from app.models.collection import CollectionDocument
-from app.models.document import Document, DocumentChunk, DocumentFileType, ProcessingStatus
+from app.models.document import (
+    Document,
+    DocumentChunk,
+    DocumentEmbedding,
+    DocumentFileType,
+    ProcessingStatus,
+)
 from app.models.organization import Workspace
 from app.models.user import User
 from app.retrieval.hybrid_retriever import HybridRetriever
@@ -22,56 +29,59 @@ async def search_documents(
     req: SearchQueryRequest,
     current_user: User = Depends(get_current_user),
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """Executes hybrid keyword & vector search across active workspace documents."""
     start_time = time.time()
 
-    # Load accessible documents in workspace
     doc_stmt = select(Document).where(
         Document.workspace_id == current_ws.id,
         Document.status == ProcessingStatus.READY,
-        Document.is_archived == False
+        Document.is_archived.is_(False),
     )
 
-    # Filter by collection if specified
     if req.filters and req.filters.collection_id:
-        doc_stmt = doc_stmt.join(CollectionDocument, CollectionDocument.document_id == Document.id).where(
-            CollectionDocument.collection_id == req.filters.collection_id
-        )
+        doc_stmt = doc_stmt.join(
+            CollectionDocument, CollectionDocument.document_id == Document.id
+        ).where(CollectionDocument.collection_id == req.filters.collection_id)
 
     doc_res = await db.execute(doc_stmt)
     documents = doc_res.scalars().all()
-    doc_map = {d.id: d for d in documents}
-    allowed_doc_ids = list(doc_map.keys())
+    allowed_doc_ids = [d.id for d in documents]
 
     if not allowed_doc_ids:
         return SearchResponse(query=req.query, total_results=0, latency_ms=0.0, results=[])
 
-    # Load chunks for allowed documents
-    chk_stmt = select(DocumentChunk, Document.title, Document.file_type).join(
-        Document, Document.id == DocumentChunk.document_id
-    ).where(DocumentChunk.document_id.in_(allowed_doc_ids))
-    
-    chk_res = await db.execute(chk_stmt)
-    rows = chk_res.all()
+    # Load chunks along with stored embedding vectors in a single outer join query
+    chk_stmt = (
+        select(DocumentChunk, Document.title, Document.file_type, DocumentEmbedding.vector_data)
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .outerjoin(DocumentEmbedding, DocumentEmbedding.chunk_id == DocumentChunk.id)
+        .where(DocumentChunk.document_id.in_(allowed_doc_ids))
+    )
+
+    rows = (await db.execute(chk_stmt)).all()
 
     chunk_records = []
-    for chunk, doc_title, doc_type in rows:
-        # Load vector if stored
-        chunk_records.append({
-            "id": chunk.id,
-            "document_id": chunk.document_id,
-            "document_title": doc_title,
-            "document_type": doc_type.value if hasattr(doc_type, "value") else str(doc_type),
-            "content": chunk.content,
-            "page_number": chunk.page_number or 1,
-            "section_title": chunk.section_title or "Section",
-            "vector_data": chunk.chunk_metadata.get("vector"),
-            "created_at": chunk.created_at,
-        })
+    for chunk, doc_title, doc_type, emb_payload in rows:
+        metadata = chunk.chunk_metadata or {}
+        vector = emb_payload.get("vector") if isinstance(emb_payload, dict) else None
+        if vector is None:
+            vector = metadata.get("vector")
+        chunk_records.append(
+            {
+                "id": chunk.id,
+                "document_id": chunk.document_id,
+                "document_title": doc_title,
+                "document_type": doc_type.value if hasattr(doc_type, "value") else str(doc_type),
+                "content": chunk.content,
+                "page_number": chunk.page_number or 1,
+                "section_title": chunk.section_title or "Section",
+                "vector_data": vector,
+                "created_at": chunk.created_at,
+            }
+        )
 
-    # Execute Hybrid Retrieval
     retriever = HybridRetriever()
     retrieved = retriever.retrieve(
         query=req.query,
@@ -104,7 +114,6 @@ async def search_documents(
 
     latency_ms = round((time.time() - start_time) * 1000, 2)
 
-    # Save Search Query
     sq = SearchQuery(
         workspace_id=current_ws.id,
         user_id=current_user.id,
@@ -120,7 +129,7 @@ async def search_documents(
         resource_type="search",
         workspace_id=current_ws.id,
         user_id=current_user.id,
-        details={"query": req.query, "results_count": len(results)}
+        details={"query": req.query, "results_count": len(results)},
     )
 
     await db.commit()
@@ -128,5 +137,5 @@ async def search_documents(
         query=req.query,
         total_results=len(results),
         latency_ms=latency_ms,
-        results=results
+        results=results,
     )

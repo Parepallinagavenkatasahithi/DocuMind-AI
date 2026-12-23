@@ -6,7 +6,13 @@ from app.api.deps import get_current_user, get_current_workspace, get_db
 from app.audit.logger import AuditLogger
 from app.models.assistant import AIConversation, AIMessage, Citation, MessageRole
 from app.models.audit import AuditAction
-from app.models.document import Document, DocumentChunk, DocumentFileType, ProcessingStatus
+from app.models.document import (
+    Document,
+    DocumentChunk,
+    DocumentEmbedding,
+    DocumentFileType,
+    ProcessingStatus,
+)
 from app.models.organization import Workspace
 from app.models.user import User
 from app.rag.citation_validator import CitationValidator
@@ -30,7 +36,7 @@ async def chat_query(
     req: ChatRequest,
     current_user: User = Depends(get_current_user),
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Processes an AI Assistant question using the Grounded RAG Pipeline:
@@ -39,20 +45,17 @@ async def chat_query(
     # 1. Get or Create Conversation
     if req.conversation_id:
         conv_stmt = select(AIConversation).where(
-            AIConversation.id == req.conversation_id,
-            AIConversation.workspace_id == current_ws.id
+            AIConversation.id == req.conversation_id, AIConversation.workspace_id == current_ws.id
         )
         conv_res = await db.execute(conv_stmt)
         conv = conv_res.scalar_one_or_none()
         if not conv:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found."
+            )
     else:
         title = req.query[:40] + ("..." if len(req.query) > 40 else "")
-        conv = AIConversation(
-            workspace_id=current_ws.id,
-            user_id=current_user.id,
-            title=title
-        )
+        conv = AIConversation(workspace_id=current_ws.id, user_id=current_user.id, title=title)
         db.add(conv)
         await db.flush()
 
@@ -68,7 +71,7 @@ async def chat_query(
     doc_stmt = select(Document).where(
         Document.workspace_id == current_ws.id,
         Document.status == ProcessingStatus.READY,
-        Document.is_archived == False
+        Document.is_archived.is_(False),
     )
     if req.document_ids:
         doc_stmt = doc_stmt.where(Document.id.in_(req.document_ids))
@@ -79,22 +82,36 @@ async def chat_query(
 
     retrieved_chunks = []
     if allowed_doc_ids:
-        chk_stmt = select(DocumentChunk, Document.title, Document.file_type).join(
-            Document, Document.id == DocumentChunk.document_id
-        ).where(DocumentChunk.document_id.in_(allowed_doc_ids))
+        chk_stmt = (
+            select(
+                DocumentChunk,
+                Document.title,
+                Document.file_type,
+                DocumentEmbedding.vector_data,
+            )
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .outerjoin(DocumentEmbedding, DocumentEmbedding.chunk_id == DocumentChunk.id)
+            .where(DocumentChunk.document_id.in_(allowed_doc_ids))
+        )
         chk_res = await db.execute(chk_stmt)
 
         chunk_records = []
-        for chunk, doc_title, doc_type in chk_res.all():
-            chunk_records.append({
-                "id": chunk.id,
-                "document_id": chunk.document_id,
-                "document_title": doc_title,
-                "document_type": doc_type.value if hasattr(doc_type, "value") else str(doc_type),
-                "content": chunk.content,
-                "page_number": chunk.page_number or 1,
-                "section_title": chunk.section_title or "Section",
-            })
+        for chunk, doc_title, doc_type, emb_payload in chk_res.all():
+            vector = emb_payload.get("vector") if isinstance(emb_payload, dict) else None
+            chunk_records.append(
+                {
+                    "id": chunk.id,
+                    "document_id": chunk.document_id,
+                    "document_title": doc_title,
+                    "document_type": (
+                        doc_type.value if hasattr(doc_type, "value") else str(doc_type)
+                    ),
+                    "content": chunk.content,
+                    "page_number": chunk.page_number or 1,
+                    "section_title": chunk.section_title or "Section",
+                    "vector_data": vector,
+                }
+            )
 
         retriever = HybridRetriever()
         retrieved_chunks = retriever.retrieve(query=req.query, chunk_records=chunk_records, top_k=5)
@@ -113,9 +130,9 @@ async def chat_query(
         is_grounded = True
         confidence = 1.0
     else:
-        # Synthesize grounded answer with inline citations
-        grounded_prompt = build_grounded_prompt(req.query, sanitized_chunks)
-        
+        # Build grounded prompt context for LLM synthesis
+        build_grounded_prompt(req.query, sanitized_chunks)
+
         # Build answer referencing top evidence
         citations_text = " ".join([f"[{idx+1}]" for idx in range(min(2, len(sanitized_chunks)))])
         top_snippet = sanitized_chunks[0]["content"][:250]
@@ -143,7 +160,7 @@ async def chat_query(
     # 7. Validate & Save Citations
     c_validator = CitationValidator()
     validated_cits = c_validator.validate_citations(answer_text, sanitized_chunks)
-    
+
     citation_responses: List[CitationResponse] = []
     for v_cit in validated_cits:
         cit_rec = Citation(
@@ -180,7 +197,7 @@ async def chat_query(
         resource_type="assistant",
         workspace_id=current_ws.id,
         user_id=current_user.id,
-        details={"query": req.query, "conversation_id": conv.id}
+        details={"query": req.query, "conversation_id": conv.id},
     )
 
     await db.commit()
@@ -201,13 +218,16 @@ async def chat_query(
 async def list_conversations(
     current_user: User = Depends(get_current_user),
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """Lists past AI conversations for current workspace user."""
-    stmt = select(AIConversation).where(
-        AIConversation.workspace_id == current_ws.id,
-        AIConversation.user_id == current_user.id
-    ).order_by(AIConversation.updated_at.desc())
+    stmt = (
+        select(AIConversation)
+        .where(
+            AIConversation.workspace_id == current_ws.id, AIConversation.user_id == current_user.id
+        )
+        .order_by(AIConversation.updated_at.desc())
+    )
 
     res = await db.execute(stmt)
     return res.scalars().all()
@@ -218,12 +238,11 @@ async def get_conversation_detail(
     conversation_id: str,
     current_user: User = Depends(get_current_user),
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """Retrieves full conversation trajectory and citations."""
     stmt = select(AIConversation).where(
-        AIConversation.id == conversation_id,
-        AIConversation.workspace_id == current_ws.id
+        AIConversation.id == conversation_id, AIConversation.workspace_id == current_ws.id
     )
     res = await db.execute(stmt)
     conv = res.scalar_one_or_none()
@@ -231,7 +250,11 @@ async def get_conversation_detail(
     if not conv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
 
-    msg_stmt = select(AIMessage).where(AIMessage.conversation_id == conv.id).order_by(AIMessage.created_at.asc())
+    msg_stmt = (
+        select(AIMessage)
+        .where(AIMessage.conversation_id == conv.id)
+        .order_by(AIMessage.created_at.asc())
+    )
     msg_res = await db.execute(msg_stmt)
     messages = msg_res.scalars().all()
 
