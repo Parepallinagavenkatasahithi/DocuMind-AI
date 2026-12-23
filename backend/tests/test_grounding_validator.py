@@ -1,14 +1,19 @@
 from app.rag.grounding_validator import GroundingValidator
 
 
-def test_grounding_validator():
+def test_grounding_validator_catches_unsupported_numbers():
     validator = GroundingValidator()
-    chunks = [{"content": "Employees get 24 days of annual leave per year."}]
+    chunks = [{"content": "Employees receive 24 days of annual leave per calendar year."}]
 
-    grounded_ans = "Employees receive 24 days of annual leave per year."
-    is_g, score, _ = validator.validate_answer(grounded_ans, chunks)
-    assert is_g is True
+    ok, score, _ = validator.validate_answer(
+        "Employees receive 24 days of annual leave [1].", chunks
+    )
+    assert ok is True
+    assert score > 0.5
 
-    ungrounded_ans = "Employees receive unlimited free coffee and gold coins."
-    is_g2, score2, _ = validator.validate_answer(ungrounded_ans, chunks, confidence_threshold=0.5)
-    assert is_g2 is False
+    bad, bad_score, warnings = validator.validate_answer(
+        "Employees receive 45 days of annual leave [1].", chunks
+    )
+    assert bad is False
+    assert bad_score < score
+    assert any("45" in w for w in warnings)
