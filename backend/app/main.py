@@ -1,10 +1,13 @@
+import logging
 import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from app.core.config import settings
-from app.core.database import init_db
+
 from app.api.routes import (
     analytics,
     assistant,
@@ -17,11 +20,14 @@ from app.api.routes import (
     search,
     workspaces,
 )
+from app.core.config import settings
+from app.core.database import init_db
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup DB init
     await init_db()
     yield
 
@@ -35,7 +41,32 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
-# Configure CORS
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "status_code": exc.status_code},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "Validation error.", "errors": exc.errors(), "status_code": 422},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    logger.exception("Unhandled server exception on %s", request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error.", "status_code": 500},
+    )
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -44,7 +75,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Register API Routers
 app.include_router(health.router)
 app.include_router(health.router, prefix=f"{settings.API_V1_STR}/health")
 app.include_router(auth.router, prefix=settings.API_V1_STR)
@@ -57,7 +87,6 @@ app.include_router(intelligence.router, prefix=settings.API_V1_STR)
 app.include_router(analytics.router, prefix=settings.API_V1_STR)
 app.include_router(audit.router, prefix=settings.API_V1_STR)
 
-# Serve static frontend files if dist directory exists
 static_dist = os.path.join(os.path.dirname(__file__), "static")
 if os.path.exists(static_dist):
     app.mount("/", StaticFiles(directory=static_dist, html=True), name="static")
