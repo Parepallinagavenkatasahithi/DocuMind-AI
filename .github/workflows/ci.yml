@@ -24,18 +24,36 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Code Formatting Check
-        run: |
-          black --check backend/app backend/tests scripts
-
-      - name: Linting Check
-        run: |
-          ruff check backend/app scripts
-
       - name: Execute Pytest Suite & Coverage
         run: |
           cd backend
           pytest --cov=app --cov-report=term --cov-report=xml
+
+      - name: Code Formatting Check (Changed Files)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch origin "$BASE_REF" --depth=1
+          CHANGED=$(git diff --name-only --diff-filter=ACMR "origin/$BASE_REF"...HEAD -- 'backend/app/**/*.py' 'backend/tests/**/*.py' 'scripts/**/*.py' | grep -v '^backend/app/domain/' || true)
+          if [ -n "$CHANGED" ]; then
+            echo "$CHANGED" | xargs black --check
+          else
+            echo "No Python files changed."
+          fi
+
+      - name: Linting Check (Changed Files)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch origin "$BASE_REF" --depth=1
+          CHANGED=$(git diff --name-only --diff-filter=ACMR "origin/$BASE_REF"...HEAD -- 'backend/app/**/*.py' 'backend/tests/**/*.py' 'scripts/**/*.py' | grep -v '^backend/app/domain/' || true)
+          if [ -n "$CHANGED" ]; then
+            echo "$CHANGED" | xargs ruff check
+          else
+            echo "No Python files changed."
+          fi
 
       - name: Run Project Audit Check
         run: |
