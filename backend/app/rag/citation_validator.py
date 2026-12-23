@@ -1,6 +1,8 @@
 import re
 from typing import Any, Dict, List
+
 from pydantic import BaseModel
+
 from app.models.document import DocumentFileType
 
 
@@ -17,26 +19,33 @@ class ValidatedCitation(BaseModel):
     is_valid: bool
 
 
+class CitationValidationReport(BaseModel):
+    valid_citations: List[ValidatedCitation]
+    invalid_indices: List[int]
+
+
 class CitationValidator:
     def extract_citation_numbers(self, text: str) -> List[int]:
-        """Extracts inline citation numbers like [1], [2] from text."""
-        matches = re.findall(r"\[(\d+)\]", text)
-        return sorted(list(set([int(m) for m in matches])))
+        """Extracts inline citation numbers from [1], [1][2], and [1, 2] patterns."""
+        found = set()
+        for group in re.findall(r"\[(\d+(?:\s*,\s*\d+)*)\]", text or ""):
+            for part in group.split(","):
+                num = int(part.strip())
+                if num > 0:
+                    found.add(num)
+        return sorted(found)
 
-    def validate_citations(
+    def validate_citations_with_report(
         self,
         text: str,
-        retrieved_chunks: List[Dict[str, Any]]
-    ) -> List[ValidatedCitation]:
-        """
-        Validates inline citation indices against retrieved chunk records.
-        Filters out invalid or fabricated citations.
-        """
+        retrieved_chunks: List[Dict[str, Any]],
+    ) -> CitationValidationReport:
+        """Returns both valid citations and any out-of-range fabricated indices."""
         citation_indices = self.extract_citation_numbers(text)
         validated: List[ValidatedCitation] = []
+        invalid: List[int] = []
 
         for c_num in citation_indices:
-            # Map index [1] -> chunk 0
             chunk_idx = c_num - 1
             if 0 <= chunk_idx < len(retrieved_chunks):
                 chunk = retrieved_chunks[chunk_idx]
@@ -60,5 +69,15 @@ class CitationValidator:
                         is_valid=True,
                     )
                 )
+            else:
+                invalid.append(c_num)
 
-        return validated
+        return CitationValidationReport(valid_citations=validated, invalid_indices=invalid)
+
+    def validate_citations(
+        self,
+        text: str,
+        retrieved_chunks: List[Dict[str, Any]],
+    ) -> List[ValidatedCitation]:
+        """Validates inline citation indices against retrieved chunk records."""
+        return self.validate_citations_with_report(text, retrieved_chunks).valid_citations

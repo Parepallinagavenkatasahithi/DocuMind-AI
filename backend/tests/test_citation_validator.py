@@ -1,21 +1,14 @@
 from app.rag.citation_validator import CitationValidator
 
 
-def test_citation_validator():
+def test_citation_validator_handles_lists_duplicates_zero_and_invalid():
     validator = CitationValidator()
     chunks = [
-        {
-            "id": "chk_1",
-            "document_id": "doc_1",
-            "document_title": "Handbook.pdf",
-            "document_type": "PDF",
-            "page_number": 5,
-            "section_title": "Leave",
-            "content": "24 days leave",
-        }
+        {"id": "c1", "document_id": "d1", "document_title": "Doc 1", "content": "One."},
+        {"id": "c2", "document_id": "d2", "document_title": "Doc 2", "content": "Two."},
     ]
-
-    citations = validator.validate_citations("According to policy [1], leave is 24 days.", chunks)
-    assert len(citations) == 1
-    assert citations[0].document_title == "Handbook.pdf"
-    assert citations[0].page_number == 5
+    report = validator.validate_citations_with_report(
+        "Claim [1, 2], repeat [1], bad [0], fabricated [9].", chunks
+    )
+    assert [c.citation_number for c in report.valid_citations] == [1, 2]
+    assert report.invalid_indices == [9]
