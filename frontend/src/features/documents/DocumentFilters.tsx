@@ -1,41 +1,89 @@
-/**
- * DocuMind AI — DocumentFilters
- * Filter toolbar for categorizing workspace documents.
- */
-
 import React from 'react';
-import { FileText, ChevronRight } from 'lucide-react';
+import { Filter, RotateCcw, Search } from 'lucide-react';
+import { DocumentCategory, DocumentFileType } from '../../types';
 
 interface DocumentFiltersProps {
-  title?: string;
-  className?: string;
-  onAction?: (data: any) => void;
+  query: string;
+  category: DocumentCategory | 'ALL';
+  fileType: DocumentFileType | 'ALL';
+  onQueryChange: (q: string) => void;
+  onCategoryChange: (c: DocumentCategory | 'ALL') => void;
+  onFileTypeChange: (ft: DocumentFileType | 'ALL') => void;
+  onReset: () => void;
 }
 
-export const DocumentFilters: React.FC<DocumentFiltersProps> = ({ title = "Document Category Filter Bar", className = "", onAction }) => {
-  return (
-    <div className={`bg-warm-surface border border-warm-border rounded-xl p-4 shadow-sm text-xs space-y-3 ${className}`}>
-      <div className="flex justify-between items-center border-b border-warm-border pb-2">
-        <h4 className="font-bold text-warm-text flex items-center gap-2">
-          <FileText className="w-4 h-4 text-olive" />
-          <span>{title}</span>
-        </h4>
-        <span className="text-[10px] bg-warm-bg border border-warm-border px-2 py-0.5 rounded text-warm-muted font-medium">
-          Component Active
-        </span>
-      </div>
-      <p className="text-warm-muted leading-relaxed">
-        Filter toolbar for categorizing workspace documents.
-      </p>
-      <div className="pt-2 flex justify-end">
-        <button
-          onClick={() => onAction && onAction({ component: "DocumentFilters" })}
-          className="px-3 py-1.5 bg-warm-bg hover:bg-warm-subtle border border-warm-border rounded text-warm-text font-medium transition-colors flex items-center gap-1.5"
-        >
-          <span>Interact</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
+const CATEGORIES: Array<DocumentCategory | 'ALL'> = [
+  'ALL',
+  'HR',
+  'LEGAL',
+  'FINANCE',
+  'ENGINEERING',
+  'RESEARCH',
+  'SALES',
+  'OPERATIONS',
+  'OTHER',
+];
+
+const FILE_TYPES: Array<DocumentFileType | 'ALL'> = ['ALL', 'PDF', 'DOCX', 'TXT', 'XLSX', 'CSV'];
+
+export const DocumentFilters: React.FC<DocumentFiltersProps> = ({
+  query,
+  category,
+  fileType,
+  onQueryChange,
+  onCategoryChange,
+  onFileTypeChange,
+  onReset,
+}) => (
+  <div className="bg-warm-surface border border-warm-border rounded-xl p-4 shadow-sm flex flex-wrap items-center gap-3 text-xs">
+    <div className="relative flex-1 min-w-[200px]">
+      <Search className="w-3.5 h-3.5 text-warm-muted absolute left-3 top-2.5" aria-hidden="true" />
+      <input
+        type="search"
+        aria-label="Filter documents by name"
+        value={query}
+        onChange={(e) => onQueryChange(e.target.value)}
+        placeholder="Filter by title or filename..."
+        className="w-full pl-8 pr-3 py-1.5 bg-warm-bg border border-warm-border rounded-md focus:outline-none focus:border-olive text-warm-text"
+      />
     </div>
-  );
-};
+
+    <div className="flex items-center gap-1.5">
+      <Filter className="w-3.5 h-3.5 text-warm-muted" aria-hidden="true" />
+      <select
+        aria-label="Filter by category"
+        value={category}
+        onChange={(e) => onCategoryChange(e.target.value as DocumentCategory | 'ALL')}
+        className="px-2.5 py-1.5 bg-warm-bg border border-warm-border rounded-md text-warm-text"
+      >
+        {CATEGORIES.map((cat) => (
+          <option key={cat} value={cat}>
+            {cat === 'ALL' ? 'All categories' : cat}
+          </option>
+        ))}
+      </select>
+    </div>
+
+    <select
+      aria-label="Filter by file type"
+      value={fileType}
+      onChange={(e) => onFileTypeChange(e.target.value as DocumentFileType | 'ALL')}
+      className="px-2.5 py-1.5 bg-warm-bg border border-warm-border rounded-md text-warm-text"
+    >
+      {FILE_TYPES.map((ft) => (
+        <option key={ft} value={ft}>
+          {ft === 'ALL' ? 'All formats' : ft}
+        </option>
+      ))}
+    </select>
+
+    <button
+      type="button"
+      onClick={onReset}
+      className="px-2.5 py-1.5 bg-warm-bg border border-warm-border rounded-md text-warm-muted hover:text-warm-text inline-flex items-center gap-1"
+    >
+      <RotateCcw className="w-3 h-3" aria-hidden="true" />
+      <span>Reset</span>
+    </button>
+  </div>
+);
