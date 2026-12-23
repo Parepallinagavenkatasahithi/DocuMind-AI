@@ -1,20 +1,20 @@
 # Changelog
 
-All notable changes to the DocuMind AI project are documented in this file.
+All notable changes to DocuMind AI are documented in this file.
 
-## [3.2.0] - 2026-10-26
+## [Unreleased] — 100-PR Quality & Feature Milestone
+### Security & Multi-Tenancy
+- Enforced workspace RBAC across documents, collections, workspaces, and audit logs.
+- Fixed cross-tenant collection associations, assistant conversation ownership checks, and analytics workspace scoping.
+- Hardened upload validation (empty-file & magic-byte checks), prompt-injection delimiter escaping, and Docker Compose secret handling.
 
-### Added
-- Enterprise scale expansion comprising 100 modular feature suites across 10 core domains (Advanced Parsers, Chunking & Indexing, Hybrid Search, RAG Governance, Document Comparison, Lifecycle, Compliance Frameworks, Integrations, Observability).
-- Integration test suite expansion with `test_full_api_workflow.py` validating full tenant lifecycle, document ingestion, hybrid search, AI conversation, and audit reporting.
-- Pydantic v2 `ConfigDict(from_attributes=True)` full modernization eliminating all legacy class-based configuration warnings.
-- Comprehensive troubleshooting guide and Architectural Decision Records (`docs/decisions/0001-hybrid-retrieval-architecture.md`).
-- Multi-collaborator Git commit history with 105 explicit feature PR merges and 217 total commits.
+### RAG, Search & Document Processing
+- Loaded persisted `DocumentEmbedding` vectors during hybrid search and batched embeddings on upload.
+- Added pagination and page-filtered chunk retrieval (`/api/documents/{id}/chunks`).
+- Upgraded PDF/DOCX/TXT/Spreadsheet parsers, added Markdown & JSON parsers, OCR hook protocol, and character-offset/sentence-aware chunking.
+- Added search filters, modes (`HYBRID`/`KEYWORD`/`VECTOR`), search history, reindex endpoint, and pluggable LLM/embedding adapters.
 
-### Changed
-- Modernized API health route mounting supporting both root probes (`/health`, `/ready`, `/live`) and versioned API paths (`/api/health/live`).
-- Enhanced parser test coverage with valid DOCX document structure and PDF binary stream fixtures.
-
-### Fixed
-- Fixed stdout buffer encodings on Windows for live TrainPlex checker integration.
-- Updated packaging script to preserve full `.git` metadata and commit tree.
+### Frontend, UX & Testing
+- Hardened `api.ts` (204 handling, blob downloads, single-flight token refresh) and `AuthContext`.
+- Added ErrorBoundary, ConfirmDialog, CreateWorkspaceModal, Cmd/Ctrl+K search shortcut, responsive sidebar, lazy-loaded routes, and improved accessibility.
+- Added focused pytest suites across security, parsers, chunking, RAG, APIs, and E2E multi-tenant workflows.
