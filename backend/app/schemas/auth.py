@@ -25,6 +25,10 @@ class PasswordResetConfirm(BaseModel):
     new_password: str = Field(..., min_length=8)
 
 
+class TokenRefreshRequest(BaseModel):
+    refresh_token: str
+
+
 class Token(BaseModel):
     access_token: str
     refresh_token: str
@@ -49,4 +53,3 @@ class UserResponse(BaseModel):
     is_superuser: bool
     system_role: UserRole
     created_at: datetime
-
