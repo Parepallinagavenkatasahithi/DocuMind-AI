@@ -1,11 +1,57 @@
 import math
 import re
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Tuple
+
+_STOPWORDS = {
+    "a",
+    "an",
+    "the",
+    "is",
+    "are",
+    "was",
+    "were",
+    "be",
+    "been",
+    "being",
+    "in",
+    "on",
+    "at",
+    "to",
+    "for",
+    "of",
+    "with",
+    "by",
+    "from",
+    "as",
+    "and",
+    "or",
+    "but",
+    "not",
+    "do",
+    "does",
+    "did",
+    "what",
+    "when",
+    "where",
+    "who",
+    "how",
+    "which",
+    "this",
+    "that",
+    "these",
+    "those",
+    "it",
+    "its",
+}
 
 
-def tokenize(text: str) -> List[str]:
-    """Tokenizes text into lowercase alphanumeric words."""
-    return re.findall(r"\b[a-zA-Z0-9]+\b", text.lower())
+def tokenize(text: str, remove_stopwords: bool = True) -> List[str]:
+    """Tokenizes text into lowercase alphanumeric/hyphenated terms with optional stopword filter."""
+    tokens = re.findall(r"\b[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*\b", (text or "").lower())
+    if not remove_stopwords:
+        return tokens
+    filtered = [t for t in tokens if t not in _STOPWORDS]
+    return filtered if filtered else tokens
 
 
 class KeywordSearchEngine:
@@ -17,28 +63,26 @@ class KeywordSearchEngine:
         self,
         query: str,
         chunk_records: List[Dict[str, Any]],
-        top_k: int = 5
+        top_k: int = 5,
     ) -> List[Tuple[Dict[str, Any], float, List[str]]]:
-        """
-        Executes BM25 keyword search over chunk_records.
-        Returns list of (chunk_record, score, matched_tokens).
-        """
-        query_tokens = tokenize(query)
-        if not query_tokens or not chunk_records:
+        """Executes BM25 keyword search over chunk_records."""
+        query_tokens = tokenize(query, remove_stopwords=True)
+        if not query_tokens or not chunk_records or top_k <= 0:
             return []
 
         doc_count = len(chunk_records)
-        doc_tokens_list = [tokenize(record.get("content", "")) for record in chunk_records]
+        doc_tokens_list = [
+            tokenize(record.get("content", ""), remove_stopwords=False) for record in chunk_records
+        ]
         doc_lengths = [len(tokens) for tokens in doc_tokens_list]
         avg_doc_length = sum(doc_lengths) / max(1, doc_count)
 
-        # Document frequencies for terms
         doc_freqs: Dict[str, int] = {}
         for tokens in doc_tokens_list:
-            unique_tokens = set(tokens)
-            for t in unique_tokens:
+            for t in set(tokens):
                 doc_freqs[t] = doc_freqs.get(t, 0) + 1
 
+        unique_query_terms = list(dict.fromkeys(query_tokens))
         results = []
         for idx, record in enumerate(chunk_records):
             tokens = doc_tokens_list[idx]
@@ -49,15 +93,16 @@ class KeywordSearchEngine:
 
             score = 0.0
             matched_terms = []
-            for q_term in set(query_tokens):
+            for q_term in unique_query_terms:
                 if q_term in token_counts:
                     matched_terms.append(q_term)
                     tf = token_counts[q_term]
                     df = doc_freqs.get(q_term, 0)
                     idf = math.log((doc_count - df + 0.5) / (df + 0.5) + 1.0)
-                    
                     num = tf * (self.k1 + 1.0)
-                    den = tf + self.k1 * (1.0 - self.b + self.b * (doc_len / max(1.0, avg_doc_length)))
+                    den = tf + self.k1 * (
+                        1.0 - self.b + self.b * (doc_len / max(1.0, avg_doc_length))
+                    )
                     score += idf * (num / den)
 
             if score > 0:
