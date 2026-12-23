@@ -1,38 +1,30 @@
-/**
- * DocuMind AI — useDocuments Custom React Hook
- * Handles document listing, uploading, deletion, and status refetching.
- */
-
-import { useState, useEffect, useCallback } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../services/api';
-import { DocumentItem } from '../types';
+import { useAuth } from '../store/AuthContext';
+import { DocumentCategory, DocumentItem } from '../types';
 
-export function useDocuments() {
-  const [data, setData] = useState<DocumentItem[] | DocumentItem | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+export function useDocuments(category?: DocumentCategory | 'ALL') {
+  const { activeWorkspace } = useAuth();
+  const wsId = activeWorkspace?.id;
+  return useQuery({
+    queryKey: ['documents', wsId, category || 'ALL'],
+    enabled: Boolean(wsId),
+    queryFn: () => {
+      const qs = category && category !== 'ALL' ? `?category=${category}` : '';
+      return apiRequest<DocumentItem[]>(`/documents${qs}`, {}, wsId);
+    },
+  });
+}
 
-  const fetchData = useCallback(async (params?: Record<string, any>) => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      let url = '/documents';
-      if (params) {
-        const search = new URLSearchParams(params).toString();
-        if (search) url += `?${search}`;
-      }
-      const result = await apiRequest<DocumentItem[] | DocumentItem>(url);
-      setData(result);
-    } catch (err: any) {
-      setError(err.message || 'An error occurred while fetching data.');
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  return { data, isLoading, error, refetch: fetchData };
+export function useDeleteDocument() {
+  const qc = useQueryClient();
+  const { activeWorkspace } = useAuth();
+  return useMutation({
+    mutationFn: (docId: string) =>
+      apiRequest(`/documents/${docId}`, { method: 'DELETE' }, activeWorkspace?.id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['documents', activeWorkspace?.id] });
+      qc.invalidateQueries({ queryKey: ['analytics', activeWorkspace?.id] });
+    },
+  });
 }
