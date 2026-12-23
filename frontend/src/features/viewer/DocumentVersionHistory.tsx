@@ -1,41 +1,53 @@
-/**
- * DocuMind AI — DocumentVersionHistory
- * Allows switching between past uploaded versions.
- */
-
 import React from 'react';
-import { FileText, ChevronRight } from 'lucide-react';
+import { Clock, Download } from 'lucide-react';
+import { DocumentVersion } from '../../types';
 
 interface DocumentVersionHistoryProps {
-  title?: string;
-  className?: string;
-  onAction?: (data: any) => void;
+  versions: DocumentVersion[];
+  currentVersionNumber: number;
+  onDownloadVersion: (versionNumber: number, filename: string) => void;
 }
 
-export const DocumentVersionHistory: React.FC<DocumentVersionHistoryProps> = ({ title = "Document Version Selector Component", className = "", onAction }) => {
-  return (
-    <div className={`bg-warm-surface border border-warm-border rounded-xl p-4 shadow-sm text-xs space-y-3 ${className}`}>
-      <div className="flex justify-between items-center border-b border-warm-border pb-2">
-        <h4 className="font-bold text-warm-text flex items-center gap-2">
-          <FileText className="w-4 h-4 text-olive" />
-          <span>{title}</span>
-        </h4>
-        <span className="text-[10px] bg-warm-bg border border-warm-border px-2 py-0.5 rounded text-warm-muted font-medium">
-          Component Active
-        </span>
-      </div>
-      <p className="text-warm-muted leading-relaxed">
-        Allows switching between past uploaded versions.
-      </p>
-      <div className="pt-2 flex justify-end">
-        <button
-          onClick={() => onAction && onAction({ component: "DocumentVersionHistory" })}
-          className="px-3 py-1.5 bg-warm-bg hover:bg-warm-subtle border border-warm-border rounded text-warm-text font-medium transition-colors flex items-center gap-1.5"
-        >
-          <span>Interact</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    </div>
-  );
-};
+export const DocumentVersionHistory: React.FC<DocumentVersionHistoryProps> = ({
+  versions,
+  currentVersionNumber,
+  onDownloadVersion,
+}) => (
+  <div className="bg-warm-surface border border-warm-border rounded-xl p-4 shadow-sm space-y-3 text-xs">
+    <h4 className="font-bold text-warm-text flex items-center gap-1.5 border-b border-warm-border pb-2">
+      <Clock className="w-4 h-4 text-olive" />
+      <span>Version History ({versions.length})</span>
+    </h4>
+    {versions.length === 0 ? (
+      <p className="text-warm-muted">No versions recorded.</p>
+    ) : (
+      <ul className="space-y-2">
+        {versions.map((ver) => (
+          <li
+            key={ver.id}
+            className={`p-2.5 rounded-md border flex items-center justify-between gap-2 ${
+              ver.version_number === currentVersionNumber
+                ? 'bg-olive-light border-olive/30 text-olive font-semibold'
+                : 'bg-warm-bg border-warm-border text-warm-text'
+            }`}
+          >
+            <div className="min-w-0">
+              <p className="truncate">v{ver.version_number} — {ver.change_summary || 'Upload'}</p>
+              <p className="text-[10px] font-mono text-warm-muted">
+                {new Date(ver.created_at).toLocaleDateString()} • {Math.round(ver.file_size_bytes / 1024)} KB
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label={`Download version ${ver.version_number}`}
+              onClick={() => onDownloadVersion(ver.version_number, ver.filename)}
+              className="p-1.5 border border-warm-border rounded bg-warm-surface text-warm-text hover:border-olive"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    )}
+  </div>
+);
