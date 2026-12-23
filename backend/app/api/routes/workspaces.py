@@ -1,7 +1,9 @@
 from typing import List
+
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import (
     get_current_user,
     get_current_workspace,
@@ -14,6 +16,7 @@ from app.models.organization import Workspace, WorkspaceMember, WorkspaceRole
 from app.models.user import User
 from app.schemas.workspace import (
     WorkspaceCreate,
+    WorkspaceMemberAdd,
     WorkspaceMemberResponse,
     WorkspaceMemberUpdate,
     WorkspaceResponse,
@@ -32,8 +35,7 @@ async def list_user_workspaces(
         .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
         .where(WorkspaceMember.user_id == current_user.id)
     )
-    res = await db.execute(stmt)
-    return res.scalars().all()
+    return (await db.execute(stmt)).scalars().all()
 
 
 @router.post("", response_model=WorkspaceResponse, status_code=status.HTTP_201_CREATED)
@@ -54,8 +56,7 @@ async def create_workspace(
     db.add(ws)
     await db.flush()
 
-    member = WorkspaceMember(workspace_id=ws.id, user_id=current_user.id, role=WorkspaceRole.OWNER)
-    db.add(member)
+    db.add(WorkspaceMember(workspace_id=ws.id, user_id=current_user.id, role=WorkspaceRole.OWNER))
 
     await AuditLogger.log_event(
         db=db,
@@ -77,16 +78,61 @@ async def list_workspace_members(
 ):
     """Lists all members and assigned roles in current workspace."""
     stmt = select(WorkspaceMember).where(WorkspaceMember.workspace_id == current_ws.id)
-    res = await db.execute(stmt)
-    members = res.scalars().all()
-
-    # Load user details for each member
+    members = (await db.execute(stmt)).scalars().all()
     for m in members:
-        user_stmt = select(User).where(User.id == m.user_id)
-        user_res = await db.execute(user_stmt)
-        m.user = user_res.scalar_one_or_none()
-
+        m.user = (await db.execute(select(User).where(User.id == m.user_id))).scalar_one_or_none()
     return members
+
+
+@router.post(
+    "/members", response_model=WorkspaceMemberResponse, status_code=status.HTTP_201_CREATED
+)
+async def add_workspace_member(
+    req: WorkspaceMemberAdd,
+    current_ws: Workspace = Depends(get_current_workspace),
+    caller_membership: WorkspaceMember = Depends(
+        require_workspace_role([WorkspaceRole.OWNER, WorkspaceRole.ADMIN])
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    """Adds an existing active user to the workspace by email."""
+    if caller_membership.role == WorkspaceRole.ADMIN and req.role == WorkspaceRole.OWNER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only workspace owners can invite with the OWNER role.",
+        )
+
+    user = (
+        await db.execute(select(User).where(User.email == req.email.lower(), User.is_active))
+    ).scalar_one_or_none()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No active user found with that email address.",
+        )
+
+    existing = (
+        await db.execute(
+            select(WorkspaceMember.id).where(
+                WorkspaceMember.workspace_id == current_ws.id,
+                WorkspaceMember.user_id == user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="User is already a member of this workspace.",
+        )
+
+    member = WorkspaceMember(workspace_id=current_ws.id, user_id=user.id, role=req.role)
+    db.add(member)
+    await db.commit()
+    refreshed = (
+        await db.execute(select(WorkspaceMember).where(WorkspaceMember.id == member.id))
+    ).scalar_one()
+    refreshed.user = user
+    return refreshed
 
 
 @router.put("/members/{member_id}/role", response_model=WorkspaceMemberResponse)
@@ -101,13 +147,14 @@ async def update_member_role(
     db: AsyncSession = Depends(get_db),
 ):
     """Updates a workspace member's assigned role (requires OWNER or ADMIN)."""
-    stmt = select(WorkspaceMember).where(
-        WorkspaceMember.id == member_id,
-        WorkspaceMember.workspace_id == current_ws.id,
-    )
-    res = await db.execute(stmt)
-    member = res.scalar_one_or_none()
-
+    member = (
+        await db.execute(
+            select(WorkspaceMember).where(
+                WorkspaceMember.id == member_id,
+                WorkspaceMember.workspace_id == current_ws.id,
+            )
+        )
+    ).scalar_one_or_none()
     if not member:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -140,8 +187,59 @@ async def update_member_role(
     )
 
     await db.commit()
-    member_stmt = select(WorkspaceMember).where(WorkspaceMember.id == member.id)
-    refreshed = (await db.execute(member_stmt)).scalar_one()
-    user_res = await db.execute(select(User).where(User.id == refreshed.user_id))
-    refreshed.user = user_res.scalar_one_or_none()
+    refreshed = (
+        await db.execute(select(WorkspaceMember).where(WorkspaceMember.id == member.id))
+    ).scalar_one()
+    refreshed.user = (
+        await db.execute(select(User).where(User.id == refreshed.user_id))
+    ).scalar_one_or_none()
     return refreshed
+
+
+@router.delete("/members/{member_id}", status_code=status.HTTP_200_OK)
+async def remove_workspace_member(
+    member_id: str,
+    current_ws: Workspace = Depends(get_current_workspace),
+    caller_membership: WorkspaceMember = Depends(
+        require_workspace_role([WorkspaceRole.OWNER, WorkspaceRole.ADMIN])
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    """Removes a member from the workspace, preventing removal of the last OWNER."""
+    member = (
+        await db.execute(
+            select(WorkspaceMember).where(
+                WorkspaceMember.id == member_id,
+                WorkspaceMember.workspace_id == current_ws.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not member:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workspace member record not found.",
+        )
+
+    if member.role == WorkspaceRole.OWNER:
+        if caller_membership.role != WorkspaceRole.OWNER:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only workspace owners can remove an OWNER.",
+            )
+        owner_count = (
+            await db.execute(
+                select(func.count(WorkspaceMember.id)).where(
+                    WorkspaceMember.workspace_id == current_ws.id,
+                    WorkspaceMember.role == WorkspaceRole.OWNER,
+                )
+            )
+        ).scalar() or 0
+        if owner_count <= 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot remove the last OWNER from a workspace.",
+            )
+
+    await db.delete(member)
+    await db.commit()
+    return {"message": "Member removed from workspace."}
