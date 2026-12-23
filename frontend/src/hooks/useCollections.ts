@@ -1,38 +1,30 @@
-/**
- * DocuMind AI — useCollections Custom React Hook
- * Manages collection creation, document assignment, and folder organization.
- */
-
-import { useState, useEffect, useCallback } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../services/api';
+import { useAuth } from '../store/AuthContext';
 import { Collection } from '../types';
 
 export function useCollections() {
-  const [data, setData] = useState<Collection[] | Collection | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+  const { activeWorkspace } = useAuth();
+  const wsId = activeWorkspace?.id;
+  return useQuery({
+    queryKey: ['collections', wsId],
+    enabled: Boolean(wsId),
+    queryFn: () => apiRequest<Collection[]>('/collections', {}, wsId),
+  });
+}
 
-  const fetchData = useCallback(async (params?: Record<string, any>) => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      let url = '/collections';
-      if (params) {
-        const search = new URLSearchParams(params).toString();
-        if (search) url += `?${search}`;
-      }
-      const result = await apiRequest<Collection[] | Collection>(url);
-      setData(result);
-    } catch (err: any) {
-      setError(err.message || 'An error occurred while fetching data.');
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  return { data, isLoading, error, refetch: fetchData };
+export function useCreateCollection() {
+  const qc = useQueryClient();
+  const { activeWorkspace } = useAuth();
+  return useMutation({
+    mutationFn: (payload: { name: string; description?: string; color_accent?: string }) =>
+      apiRequest<Collection>(
+        '/collections',
+        { method: 'POST', body: JSON.stringify(payload) },
+        activeWorkspace?.id
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['collections', activeWorkspace?.id] });
+    },
+  });
 }
