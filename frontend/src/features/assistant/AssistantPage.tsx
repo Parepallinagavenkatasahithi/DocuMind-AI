@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Sparkles,
@@ -7,9 +7,9 @@ import {
   FileText,
   ExternalLink,
   CheckCircle2,
+  AlertTriangle,
   AlertCircle,
   MessageSquare,
-  ChevronRight,
   ShieldCheck,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
@@ -19,64 +19,60 @@ export const AssistantPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const initialQuery = searchParams.get('query') || '';
+  const autoSentRef = useRef(false);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [queryInput, setQueryInput] = useState(initialQuery);
   const [isSending, setIsSending] = useState(false);
+  const [error, setError] = useState('');
   const [activeCitations, setActiveCitations] = useState<Citation[]>([]);
 
+  const fetchConversations = async () => {
+    try {
+      const data = await apiRequest<Conversation[]>('/assistant/conversations');
+      setConversations(data);
+      return data;
+    } catch {
+      return [];
+    }
+  };
+
   useEffect(() => {
-    const fetchConversations = async () => {
-      try {
-        const data = await apiRequest<Conversation[]>('/assistant/conversations');
-        setConversations(data);
-        if (data.length > 0 && !activeConvId) {
-          setActiveConvId(data[0].id);
-        }
-      } catch (err) {
-        console.error('Failed fetching conversations:', err);
+    fetchConversations().then((data) => {
+      if (data.length > 0 && !activeConvId && !initialQuery) {
+        setActiveConvId(data[0].id);
       }
-    };
-    fetchConversations();
+    });
   }, []);
 
   useEffect(() => {
-    const fetchMessages = async () => {
-      if (!activeConvId) return;
-      try {
-        const data = await apiRequest<{ messages: Message[] }>(`/assistant/conversations/${activeConvId}`);
-        setMessages(data.messages || []);
-        // Extract latest assistant citations for evidence drawer
-        const lastAsst = [...(data.messages || [])].reverse().find((m) => m.role === 'ASSISTANT');
-        if (lastAsst) {
-          setActiveCitations(lastAsst.citations || []);
-        }
-      } catch (err) {
-        console.error('Failed fetching conversation detail:', err);
-      }
-    };
-    fetchMessages();
+    if (!activeConvId) return;
+    setError('');
+    apiRequest<{ messages: Message[] }>(`/assistant/conversations/${activeConvId}`)
+      .then((data) => {
+        const loaded = data.messages || [];
+        setMessages(loaded);
+        const lastAsst = [...loaded].reverse().find((m) => m.role === 'ASSISTANT');
+        setActiveCitations(lastAsst?.citations || []);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Failed loading conversation.');
+        setActiveCitations([]);
+      });
   }, [activeConvId]);
 
-  // Handle auto-send if initialQuery provided
-  useEffect(() => {
-    if (initialQuery && !isSending && messages.length === 0) {
-      handleSendQuery(initialQuery);
-    }
-  }, [initialQuery]);
-
   const handleSendQuery = async (textToSend?: string) => {
-    const q = textToSend || queryInput;
-    if (!q.trim() || isSending) return;
+    const q = (textToSend ?? queryInput).trim();
+    if (!q || isSending) return;
 
     setIsSending(true);
+    setError('');
     setQueryInput('');
-
-    // Optimistic user message append
+    const tempId = `temp_${Date.now()}`;
     const tempUserMsg: Message = {
-      id: `temp_${Date.now()}`,
+      id: tempId,
       conversation_id: activeConvId || '',
       role: 'USER',
       content: q,
@@ -90,49 +86,58 @@ export const AssistantPage: React.FC = () => {
     try {
       const res = await apiRequest<Message>('/assistant/chat', {
         method: 'POST',
-        body: JSON.stringify({
-          conversation_id: activeConvId,
-          query: q,
-        }),
+        body: JSON.stringify({ conversation_id: activeConvId, query: q }),
       });
-
       if (!activeConvId) {
         setActiveConvId(res.conversation_id);
+        fetchConversations();
       }
-
       setMessages((prev) => [...prev, res]);
       setActiveCitations(res.citations || []);
-    } catch (err: any) {
-      alert(err.message || 'Error generating AI answer.');
+    } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setQueryInput(q);
+      setError(err instanceof Error ? err.message : 'Error generating AI answer.');
     } finally {
       setIsSending(false);
     }
   };
 
+  useEffect(() => {
+    if (initialQuery && !autoSentRef.current) {
+      autoSentRef.current = true;
+      handleSendQuery(initialQuery);
+    }
+  }, [initialQuery]);
+
   return (
     <div className="h-[calc(100vh-100px)] grid grid-cols-1 lg:grid-cols-4 gap-4 max-w-7xl mx-auto">
-      {/* Left 1-Col: Conversation History Sidebar */}
       <div className="hidden lg:flex flex-col bg-warm-surface border border-warm-border rounded-xl p-4 shadow-sm space-y-3">
         <button
+          type="button"
           onClick={() => {
             setActiveConvId(null);
             setMessages([]);
             setActiveCitations([]);
+            setError('');
           }}
-          className="w-full py-2 bg-olive text-white rounded-md text-xs font-medium hover:bg-olive-hover transition-colors flex items-center justify-center gap-1.5"
+          className="w-full py-2 bg-olive text-white rounded-md text-xs font-medium hover:bg-olive-hover flex items-center justify-center gap-1.5"
         >
           <Plus className="w-4 h-4" />
           <span>New Conversation</span>
         </button>
 
-        <div className="text-[11px] font-semibold text-warm-muted uppercase tracking-wider px-1">Recent Chats</div>
+        <div className="text-[11px] font-semibold text-warm-muted uppercase tracking-wider px-1">
+          Recent Chats
+        </div>
 
         <div className="flex-1 overflow-y-auto space-y-1 text-xs">
           {conversations.map((conv) => (
             <button
               key={conv.id}
+              type="button"
               onClick={() => setActiveConvId(conv.id)}
-              className={`w-full text-left p-2.5 rounded-md truncate font-medium transition-colors flex items-center gap-2 ${
+              className={`w-full text-left p-2.5 rounded-md truncate font-medium flex items-center gap-2 ${
                 activeConvId === conv.id
                   ? 'bg-warm-bg text-olive font-semibold border-l-2 border-olive'
                   : 'text-warm-muted hover:text-warm-text hover:bg-warm-bg'
@@ -145,26 +150,37 @@ export const AssistantPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Center 2-Cols: Chat Message Area */}
       <div className="lg:col-span-2 bg-warm-surface border border-warm-border rounded-xl p-5 shadow-sm flex flex-col justify-between h-full">
-        {/* Header */}
         <div className="flex justify-between items-center border-b border-warm-border pb-3 flex-shrink-0">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-terracotta" />
             <h2 className="text-sm font-bold text-warm-text">Grounded Document Assistant</h2>
           </div>
           <span className="text-[10px] bg-status-success/10 text-status-success font-semibold px-2 py-0.5 rounded border border-status-success/20 flex items-center gap-1">
-            <ShieldCheck className="w-3 h-3" /> Zero-Hallucination Active
+            <ShieldCheck className="w-3 h-3" /> Grounding Check Active
           </span>
         </div>
 
-        {/* Message Stream */}
+        {error && (
+          <div
+            role="alert"
+            className="mt-3 p-2.5 bg-status-danger/10 border border-status-danger/30 text-status-danger text-xs rounded-md flex items-center gap-2"
+          >
+            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
         <div className="flex-1 overflow-y-auto py-4 space-y-4 text-xs">
           {messages.length === 0 ? (
             <div className="py-12 text-center text-warm-muted space-y-2">
               <Sparkles className="w-8 h-8 text-warm-border mx-auto" />
-              <p className="font-semibold text-warm-text">Ask DocuMind anything about your uploaded documents.</p>
-              <p className="text-[11px]">Answers are generated strictly from verified document evidence with inline page citations.</p>
+              <p className="font-semibold text-warm-text">
+                Ask DocuMind anything about your uploaded documents.
+              </p>
+              <p className="text-[11px]">
+                Answers are grounded in indexed evidence with clickable page citations.
+              </p>
             </div>
           ) : (
             messages.map((m) => (
@@ -178,26 +194,35 @@ export const AssistantPage: React.FC = () => {
               >
                 <div className="flex justify-between items-center text-[10px] font-semibold text-warm-muted">
                   <span>{m.role === 'USER' ? 'You' : 'DocuMind AI'}</span>
-                  {m.role === 'ASSISTANT' && (
-                    <span className="text-status-success flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" /> Grounded ({Math.round(m.confidence_score * 100)}%)
-                    </span>
-                  )}
+                  {m.role === 'ASSISTANT' &&
+                    (m.is_grounded ? (
+                      <span className="text-status-success flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3" /> Grounded (
+                        {Math.round(m.confidence_score * 100)}%)
+                      </span>
+                    ) : (
+                      <span className="text-status-warning flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3" /> Low grounding (
+                        {Math.round(m.confidence_score * 100)}%)
+                      </span>
+                    ))}
                 </div>
-
-                <p className="leading-relaxed font-sans text-xs whitespace-pre-wrap">{m.content}</p>
-
-                {/* Inline Citations List */}
+                <p className="leading-relaxed whitespace-pre-wrap">{m.content}</p>
                 {m.citations && m.citations.length > 0 && (
                   <div className="pt-2 border-t border-warm-border/60 flex flex-wrap gap-2">
                     {m.citations.map((c) => (
                       <button
                         key={c.id}
-                        onClick={() => navigate(`/app/documents/${c.document_id}`)}
+                        type="button"
+                        onClick={() =>
+                          navigate(`/app/documents/${c.document_id}?page=${c.page_number || 1}`)
+                        }
                         className="px-2 py-0.5 bg-warm-surface border border-warm-border rounded text-[10px] text-olive font-semibold hover:border-olive flex items-center gap-1"
                       >
                         <FileText className="w-3 h-3" />
-                        <span>[{c.citation_number}] {c.document_title} (p. {c.page_number || 1})</span>
+                        <span>
+                          [{c.citation_number}] {c.document_title} (p. {c.page_number || 1})
+                        </span>
                       </button>
                     ))}
                   </div>
@@ -207,7 +232,6 @@ export const AssistantPage: React.FC = () => {
           )}
         </div>
 
-        {/* Input Bar */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -217,6 +241,7 @@ export const AssistantPage: React.FC = () => {
         >
           <input
             type="text"
+            aria-label="Ask a question"
             value={queryInput}
             onChange={(e) => setQueryInput(e.target.value)}
             placeholder="Ask a question about your workspace documents..."
@@ -225,7 +250,7 @@ export const AssistantPage: React.FC = () => {
           <button
             type="submit"
             disabled={isSending || !queryInput.trim()}
-            className="px-4 py-2 bg-olive text-white rounded-md text-xs font-medium hover:bg-olive-hover transition-colors flex items-center gap-1.5 disabled:opacity-50"
+            className="px-4 py-2 bg-olive text-white rounded-md text-xs font-medium hover:bg-olive-hover flex items-center gap-1.5 disabled:opacity-50"
           >
             <span>{isSending ? 'Thinking...' : 'Send'}</span>
             <Send className="w-3.5 h-3.5" />
@@ -233,29 +258,35 @@ export const AssistantPage: React.FC = () => {
         </form>
       </div>
 
-      {/* Right 1-Col: Verified Sources & Evidence Drawer */}
       <div className="hidden lg:flex flex-col bg-warm-surface border border-warm-border rounded-xl p-4 shadow-sm space-y-3 overflow-y-auto text-xs">
         <h3 className="font-bold text-warm-text text-xs border-b border-warm-border pb-2 flex items-center justify-between">
-          <span>Sources & Evidence ({activeCitations.length})</span>
+          <span>Sources &amp; Evidence ({activeCitations.length})</span>
           <ShieldCheck className="w-3.5 h-3.5 text-status-success" />
         </h3>
-
         {activeCitations.length === 0 ? (
           <p className="text-warm-muted text-[11px]">No citations retrieved for current turn.</p>
         ) : (
           activeCitations.map((cit) => (
-            <div key={cit.id} className="bg-warm-bg border border-warm-border rounded-md p-3 space-y-1.5">
+            <div
+              key={cit.id}
+              className="bg-warm-bg border border-warm-border rounded-md p-3 space-y-1.5"
+            >
               <div className="flex justify-between items-center text-[10px] text-warm-muted font-medium">
                 <span className="font-bold text-olive">Citation [{cit.citation_number}]</span>
                 <span>Page {cit.page_number || 1}</span>
               </div>
-              <p className="font-semibold text-warm-text text-[11px] truncate">{cit.document_title}</p>
+              <p className="font-semibold text-warm-text text-[11px] truncate">
+                {cit.document_title}
+              </p>
               <p className="text-[11px] text-warm-muted line-clamp-3 italic">"{cit.snippet}"</p>
               <button
-                onClick={() => navigate(`/app/documents/${cit.document_id}`)}
+                type="button"
+                onClick={() =>
+                  navigate(`/app/documents/${cit.document_id}?page=${cit.page_number || 1}`)
+                }
                 className="text-[10px] text-olive font-semibold hover:underline inline-flex items-center gap-1 pt-1"
               >
-                <span>Open Source Document</span>
+                <span>Open Source Page</span>
                 <ExternalLink className="w-3 h-3" />
               </button>
             </div>
