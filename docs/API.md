@@ -1,31 +1,21 @@
-# DocuMind AI REST API Reference
+# DocuMind AI — API Quick Reference
 
-FastAPI automatically generates interactive OpenAPI documentation:
-- Swagger UI: `http://localhost:8000/docs`
-- ReDoc: `http://localhost:8000/redoc`
+## Core Endpoints
+- `GET /health`, `GET /api/health/live`, `GET /api/health/ready` (`503` on DB failure)
+- `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me`
+- `GET/POST /api/workspaces`, `GET /api/workspaces/members`, `PUT /api/workspaces/members/{id}/role` (`OWNER`/`ADMIN`)
+- `POST /api/documents/upload`, `GET /api/documents?limit=&offset=`, `GET /api/documents/{id}`, `GET /api/documents/{id}/chunks?page=&limit=&offset=`, `GET /api/documents/{id}/download`, `PUT /api/documents/{id}/rename`, `DELETE /api/documents/{id}`
+- `GET/POST /api/collections`, `GET/DELETE /api/collections/{id}`, `POST /api/collections/{id}/documents`
+- `POST /api/search` (supports `filters` and `search_type`: `HYBRID|KEYWORD|VECTOR`)
+- `POST /api/assistant/chat`, `GET /api/assistant/conversations`, `GET /api/assistant/conversations/{id}`
+- `POST /api/intelligence/summarize|extract|compare|classify`
+- `GET /api/analytics/dashboard`
+- `GET /api/audit/logs` (`OWNER`/`ADMIN`)
 
-## Primary API Routes
-
-### Authentication (`/api/auth`)
-- `POST /api/auth/register` — Register user & workspace
-- `POST /api/auth/login` — Obtain JWT access token
-- `GET /api/auth/me` — Current user profile
-- `POST /api/auth/logout` — Revoke session
-
-### Documents (`/api/documents`)
-- `POST /api/documents/upload` — Ingest document
-- `GET /api/documents` — List workspace documents
-- `GET /api/documents/{id}` — Get document detail & chunks
-- `GET /api/documents/{id}/download` — Download original file
-- `DELETE /api/documents/{id}` — Delete document
-
-### Search & Assistant (`/api/search`, `/api/assistant`)
-- `POST /api/search` — Execute hybrid search query
-- `POST /api/assistant/chat` — Grounded RAG query
-- `GET /api/assistant/conversations` — Chat history
-
-### Document Intelligence (`/api/intelligence`)
-- `POST /api/intelligence/summarize` — Hierarchical summary
-- `POST /api/intelligence/extract` — Structured JSON extraction
-- `POST /api/intelligence/compare` — Multi-document diff
-- `POST /api/intelligence/classify` — Category classification
+## RBAC Matrix
+| Role | Read/Download | Upload/Edit/Delete | Role Mgmt & Audit |
+|---|---|---|---|
+| `OWNER` | Yes | Yes | Yes (incl. `OWNER`) |
+| `ADMIN` | Yes | Yes | Yes (except `OWNER`) |
+| `EDITOR` | Yes | Yes | No |
+| `VIEWER` | Yes | No | No |
