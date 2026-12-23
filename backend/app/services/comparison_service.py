@@ -1,7 +1,31 @@
-from typing import Any, Dict, List
-from app.schemas.intelligence import ClauseComparison, CompareResponse
-from app.schemas.assistant import CitationResponse
+import re
+from typing import Any, Dict, List, Optional
+
 from app.models.document import DocumentFileType
+from app.schemas.assistant import CitationResponse
+from app.schemas.intelligence import ClauseComparison, CompareResponse
+
+
+def _normalize_text(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip())
+
+
+def _group_chunks_by_section(chunks: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Groups chunks by section_title in encounter order, merging multi-chunk sections."""
+    grouped: Dict[str, Dict[str, Any]] = {}
+    for chunk in chunks:
+        sec = chunk.get("section_title") or "General"
+        content = (chunk.get("content") or "").strip()
+        if sec not in grouped:
+            grouped[sec] = {
+                "id": chunk.get("id", ""),
+                "page_number": chunk.get("page_number", 1),
+                "section_title": sec,
+                "content_parts": [content] if content else [],
+            }
+        elif content:
+            grouped[sec]["content_parts"].append(content)
+    return grouped
 
 
 class ComparisonService:
@@ -12,78 +36,80 @@ class ComparisonService:
         doc_a_chunks: List[Dict[str, Any]],
         doc_b_id: str,
         doc_b_title: str,
-        doc_b_chunks: List[Dict[str, Any]]
+        doc_b_chunks: List[Dict[str, Any]],
+        doc_a_file_type: DocumentFileType = DocumentFileType.PDF,
+        doc_b_file_type: DocumentFileType = DocumentFileType.PDF,
+        max_sections: Optional[int] = None,
     ) -> CompareResponse:
         """
-        Executes multi-document comparison over doc_a and doc_b chunks.
-        Generates clause comparisons, diff statuses (MATCH, DIFFERENCE, ADDED, REMOVED), and similarity score.
+        Compares doc_a and doc_b chunks deterministically across merged sections.
+        Generates clause comparisons, diff statuses (MATCH, DIFFERENCE, ADDED, REMOVED),
+        and an overall similarity score.
         """
+        a_sections = _group_chunks_by_section(doc_a_chunks)
+        b_sections = _group_chunks_by_section(doc_b_chunks)
+
+        ordered_titles = list(dict.fromkeys([*a_sections.keys(), *b_sections.keys()]))
+        if max_sections is not None and max_sections > 0:
+            ordered_titles = ordered_titles[:max_sections]
+
         comparisons: List[ClauseComparison] = []
-
-        # Map section titles to contents
-        a_sections: Dict[str, Dict[str, Any]] = {}
-        for c in doc_a_chunks:
-            sec = c.get("section_title", "General")
-            if sec not in a_sections:
-                a_sections[sec] = c
-
-        b_sections: Dict[str, Dict[str, Any]] = {}
-        for c in doc_b_chunks:
-            sec = c.get("section_title", "General")
-            if sec not in b_sections:
-                b_sections[sec] = c
-
-        all_sec_titles = list(set(list(a_sections.keys()) + list(b_sections.keys())))
-
         match_count = 0
         diff_count = 0
 
-        for sec in all_sec_titles[:8]:
-            chunk_a = a_sections.get(sec)
-            chunk_b = b_sections.get(sec)
+        for sec in ordered_titles:
+            sec_a = a_sections.get(sec)
+            sec_b = b_sections.get(sec)
 
-            cit_a = None
-            cit_b = None
-            text_a = chunk_a.get("content", "") if chunk_a else "Clause not present in Document A"
-            text_b = chunk_b.get("content", "") if chunk_b else "Clause not present in Document B"
+            full_a = "\n".join(sec_a["content_parts"]) if sec_a else ""
+            full_b = "\n".join(sec_b["content_parts"]) if sec_b else ""
 
-            if chunk_a:
-                cit_a = CitationResponse(
-                    id=chunk_a.get("id", "cit_a"),
+            text_a = full_a if sec_a else "Clause not present in Document A"
+            text_b = full_b if sec_b else "Clause not present in Document B"
+
+            cit_a = (
+                CitationResponse(
+                    id=sec_a["id"] or "cit_a",
                     citation_number=1,
                     document_id=doc_a_id,
                     document_title=doc_a_title,
-                    document_type=DocumentFileType.PDF,
-                    page_number=chunk_a.get("page_number", 1),
+                    document_type=doc_a_file_type,
+                    page_number=sec_a["page_number"],
                     section_title=sec,
                     snippet=text_a[:200],
                     relevance_score=1.0,
                 )
+                if sec_a
+                else None
+            )
 
-            if chunk_b:
-                cit_b = CitationResponse(
-                    id=chunk_b.get("id", "cit_b"),
+            cit_b = (
+                CitationResponse(
+                    id=sec_b["id"] or "cit_b",
                     citation_number=2,
                     document_id=doc_b_id,
                     document_title=doc_b_title,
-                    document_type=DocumentFileType.PDF,
-                    page_number=chunk_b.get("page_number", 1),
+                    document_type=doc_b_file_type,
+                    page_number=sec_b["page_number"],
                     section_title=sec,
                     snippet=text_b[:200],
                     relevance_score=1.0,
                 )
+                if sec_b
+                else None
+            )
 
-            status = "MATCH"
-            if not chunk_a:
+            if not sec_a:
                 status = "ADDED"
                 diff_count += 1
-            elif not chunk_b:
+            elif not sec_b:
                 status = "REMOVED"
                 diff_count += 1
-            elif text_a[:100] != text_b[:100]:
+            elif _normalize_text(full_a) != _normalize_text(full_b):
                 status = "DIFFERENCE"
                 diff_count += 1
             else:
+                status = "MATCH"
                 match_count += 1
 
             comparisons.append(
@@ -98,7 +124,7 @@ class ComparisonService:
             )
 
         total = max(1, len(comparisons))
-        similarity_score = round(match_count / total, 2)
+        similarity_score = round(match_count / total, 2) if comparisons else 0.0
         summary = (
             f"Comparison between '{doc_a_title}' and '{doc_b_title}': "
             f"{match_count} matching sections, {diff_count} differing or unique clauses detected. "

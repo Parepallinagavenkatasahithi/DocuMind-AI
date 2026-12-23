@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_user, get_db, get_current_workspace
-from app.models.document import Document, DocumentChunk, ProcessingStatus
+
+from app.api.deps import get_current_workspace, get_db
+from app.models.document import Document, DocumentChunk
 from app.models.organization import Workspace
 from app.schemas.intelligence import (
     ClassifyRequest,
@@ -28,9 +29,15 @@ async def _get_document_chunks(db: AsyncSession, doc_id: str, workspace_id: str)
     doc = doc_res.scalar_one_or_none()
 
     if not doc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Document '{doc_id}' not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Document '{doc_id}' not found."
+        )
 
-    chk_stmt = select(DocumentChunk).where(DocumentChunk.document_id == doc.id).order_by(DocumentChunk.chunk_index.asc())
+    chk_stmt = (
+        select(DocumentChunk)
+        .where(DocumentChunk.document_id == doc.id)
+        .order_by(DocumentChunk.chunk_index.asc())
+    )
     chk_res = await db.execute(chk_stmt)
     chunks = chk_res.scalars().all()
 
@@ -53,7 +60,7 @@ async def _get_document_chunks(db: AsyncSession, doc_id: str, workspace_id: str)
 async def summarize_document(
     req: SummarizeRequest,
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """Generates hierarchical summary, key highlights, dates, and risks for a document."""
     doc, chunk_dicts = await _get_document_chunks(db, req.document_id, current_ws.id)
@@ -64,7 +71,7 @@ async def summarize_document(
         document_title=doc.title,
         file_type=doc.file_type,
         chunks=chunk_dicts,
-        detail_level=req.detail_level
+        detail_level=req.detail_level,
     )
 
 
@@ -72,7 +79,7 @@ async def summarize_document(
 async def extract_structured_information(
     req: ExtractRequest,
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """Extracts schema-defined target fields returning typed JSON with source citations."""
     doc, chunk_dicts = await _get_document_chunks(db, req.document_id, current_ws.id)
@@ -91,7 +98,7 @@ async def extract_structured_information(
 async def compare_documents(
     req: CompareRequest,
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """Compares two documents side-by-side highlighting matching and differing clauses."""
     doc_a, chunks_a = await _get_document_chunks(db, req.document_a_id, current_ws.id)
@@ -105,6 +112,8 @@ async def compare_documents(
         doc_b_id=doc_b.id,
         doc_b_title=doc_b.title,
         doc_b_chunks=chunks_b,
+        doc_a_file_type=doc_a.file_type,
+        doc_b_file_type=doc_b.file_type,
     )
 
 
@@ -112,7 +121,7 @@ async def compare_documents(
 async def classify_document(
     req: ClassifyRequest,
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """Classifies document into HR, LEGAL, FINANCE, ENGINEERING, etc."""
     doc, chunk_dicts = await _get_document_chunks(db, req.document_id, current_ws.id)
