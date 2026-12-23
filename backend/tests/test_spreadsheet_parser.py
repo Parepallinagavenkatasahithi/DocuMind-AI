@@ -1,15 +1,17 @@
-import os
-import pytest
 from app.ingestion.parsers.spreadsheet_parser import SpreadsheetParser
 
 
-def test_csv_parser(tmp_path):
-    csv_file = tmp_path / "test.csv"
-    csv_file.write_text("Header1,Header2\nValue1,Value2\n")
+def test_spreadsheet_parser_indexes_beyond_200_rows_and_computes_stats(tmp_path):
+    csv_path = tmp_path / "metrics.csv"
+    lines = ["id,revenue"] + [f"{i},{i * 10}" for i in range(1, 251)]
+    csv_path.write_text("\n".join(lines), encoding="utf-8")
 
-    parser = SpreadsheetParser()
-    parsed = parser.parse(str(csv_file))
-
-    assert parsed.page_count == 1
-    assert len(parsed.sections) >= 1
-    assert "Header1" in parsed.sections[0].content
+    parsed = SpreadsheetParser(max_rows_per_sheet=300, chunk_size=50).parse(str(csv_path))
+    overview = parsed.sections[0]
+    assert overview.metadata["rows"] == 250
+    assert overview.metadata["indexed_rows"] == 250
+    assert overview.metadata["truncated"] is False
+    assert "min=10.00" in overview.content
+    assert "max=2500.00" in overview.content
+    # 1 overview + 5 batches of 50 rows
+    assert len(parsed.sections) == 6
