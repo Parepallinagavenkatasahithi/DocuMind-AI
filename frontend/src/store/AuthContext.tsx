@@ -7,9 +7,10 @@ interface AuthContextType {
   workspaces: Workspace[];
   activeWorkspace: Workspace | null;
   isLoading: boolean;
+  authError: string | null;
   login: (token: string, refresh: string) => Promise<void>;
-  registerUser: (data: any) => Promise<void>;
-  logout: () => void;
+  registerUser: (data: Record<string, unknown>) => Promise<void>;
+  logout: () => Promise<void>;
   setActiveWorkspace: (ws: Workspace) => void;
   refreshUserData: () => Promise<void>;
 }
@@ -21,6 +22,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspace, setActiveWorkspaceState] = useState<Workspace | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const clearTokens = () => {
+    localStorage.removeItem('documind_access_token');
+    localStorage.removeItem('documind_refresh_token');
+    localStorage.removeItem('documind_active_workspace_id');
+    setUser(null);
+    setWorkspaces([]);
+    setActiveWorkspaceState(null);
+  };
 
   const refreshUserData = async () => {
     const token = localStorage.getItem('documind_access_token');
@@ -32,31 +43,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    setAuthError(null);
     try {
       const userData = await apiRequest<User>('/auth/me');
       setUser(userData);
-
       const userWorkspaces = await apiRequest<Workspace[]>('/workspaces');
       setWorkspaces(userWorkspaces);
 
       const savedWsId = localStorage.getItem('documind_active_workspace_id');
-      if (savedWsId) {
-        const found = userWorkspaces.find((w) => w.id === savedWsId);
-        if (found) {
-          setActiveWorkspaceState(found);
-        } else if (userWorkspaces.length > 0) {
-          setActiveWorkspaceState(userWorkspaces[0]);
-          localStorage.setItem('documind_active_workspace_id', userWorkspaces[0].id);
-        }
-      } else if (userWorkspaces.length > 0) {
-        setActiveWorkspaceState(userWorkspaces[0]);
-        localStorage.setItem('documind_active_workspace_id', userWorkspaces[0].id);
+      const matched = savedWsId ? userWorkspaces.find((w) => w.id === savedWsId) : undefined;
+      const nextWs = matched || userWorkspaces[0] || null;
+      setActiveWorkspaceState(nextWs);
+      if (nextWs) {
+        localStorage.setItem('documind_active_workspace_id', nextWs.id);
       }
     } catch (err) {
-      console.error('Failed restoring auth state:', err);
-      localStorage.removeItem('documind_access_token');
-      localStorage.removeItem('documind_refresh_token');
-      setUser(null);
+      const status = (err as { status?: number })?.status;
+      if (status === 401 || status === 403) {
+        clearTokens();
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'Unable to reach DocuMind API.');
+      }
     } finally {
       setIsLoading(false);
     }
@@ -73,20 +80,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await refreshUserData();
   };
 
-  const registerUser = async (data: any) => {
+  const registerUser = async (data: Record<string, unknown>) => {
     await apiRequest('/auth/register', {
       method: 'POST',
       body: JSON.stringify(data),
     });
   };
 
-  const logout = () => {
-    localStorage.removeItem('documind_access_token');
-    localStorage.removeItem('documind_refresh_token');
-    localStorage.removeItem('documind_active_workspace_id');
-    setUser(null);
-    setWorkspaces([]);
-    setActiveWorkspaceState(null);
+  const logout = async () => {
+    try {
+      if (localStorage.getItem('documind_access_token')) {
+        await apiRequest('/auth/logout', { method: 'POST' });
+      }
+    } catch {
+      // Clear client state even if server logout fails
+    } finally {
+      clearTokens();
+    }
   };
 
   const setActiveWorkspace = (ws: Workspace) => {
@@ -101,6 +111,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         workspaces,
         activeWorkspace,
         isLoading,
+        authError,
         login,
         registerUser,
         logout,
@@ -115,8 +126,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
+  if (!context) throw new Error('useAuth must be used within an AuthProvider');
   return context;
 };
