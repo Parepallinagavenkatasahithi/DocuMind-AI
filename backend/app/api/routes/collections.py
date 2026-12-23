@@ -21,6 +21,7 @@ from app.schemas.collection import (
     CollectionDetailResponse,
     CollectionDocumentAdd,
     CollectionResponse,
+    CollectionUpdate,
 )
 from app.schemas.document import DocumentResponse
 
@@ -38,21 +39,20 @@ async def list_collections(
         .where(Collection.workspace_id == current_ws.id)
         .order_by(Collection.created_at.desc())
     )
-    res = await db.execute(stmt)
-    collections = res.scalars().all()
+    collections = (await db.execute(stmt)).scalars().all()
 
     result = []
     for col in collections:
-        doc_count_stmt = select(func.count(CollectionDocument.id)).where(
-            CollectionDocument.collection_id == col.id
-        )
-        doc_count_res = await db.execute(doc_count_stmt)
-        count = doc_count_res.scalar() or 0
-
+        count = (
+            await db.execute(
+                select(func.count(CollectionDocument.id)).where(
+                    CollectionDocument.collection_id == col.id
+                )
+            )
+        ).scalar() or 0
         c_resp = CollectionResponse.model_validate(col)
         c_resp.document_count = count
         result.append(c_resp)
-
     return result
 
 
@@ -101,13 +101,14 @@ async def get_collection_detail(
     db: AsyncSession = Depends(get_db),
 ):
     """Retrieves collection details and associated documents."""
-    stmt = select(Collection).where(
-        Collection.id == collection_id,
-        Collection.workspace_id == current_ws.id,
-    )
-    res = await db.execute(stmt)
-    col = res.scalar_one_or_none()
-
+    col = (
+        await db.execute(
+            select(Collection).where(
+                Collection.id == collection_id,
+                Collection.workspace_id == current_ws.id,
+            )
+        )
+    ).scalar_one_or_none()
     if not col:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found.")
 
@@ -119,12 +120,68 @@ async def get_collection_detail(
             Document.workspace_id == current_ws.id,
         )
     )
-    doc_res = await db.execute(doc_stmt)
-    documents = doc_res.scalars().all()
+    documents = (await db.execute(doc_stmt)).scalars().all()
 
     resp = CollectionDetailResponse.model_validate(col)
     resp.document_count = len(documents)
     resp.documents = [DocumentResponse.model_validate(d) for d in documents]
+    return resp
+
+
+@router.patch("/{collection_id}", response_model=CollectionResponse)
+async def update_collection(
+    collection_id: str,
+    req: CollectionUpdate,
+    current_ws: Workspace = Depends(get_current_workspace),
+    _role=Depends(
+        require_workspace_role([WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.EDITOR])
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    """Updates collection name, description, or color accent."""
+    col = (
+        await db.execute(
+            select(Collection).where(
+                Collection.id == collection_id,
+                Collection.workspace_id == current_ws.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not col:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found.")
+
+    if req.name is not None and req.name != col.name:
+        dup = (
+            await db.execute(
+                select(Collection.id).where(
+                    Collection.workspace_id == current_ws.id,
+                    Collection.name == req.name,
+                    Collection.id != col.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if dup:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A collection with this name already exists in the workspace.",
+            )
+        col.name = req.name
+    if req.description is not None:
+        col.description = req.description
+    if req.color_accent is not None:
+        col.color_accent = req.color_accent
+
+    await db.commit()
+    await db.refresh(col)
+    count = (
+        await db.execute(
+            select(func.count(CollectionDocument.id)).where(
+                CollectionDocument.collection_id == col.id
+            )
+        )
+    ).scalar() or 0
+    resp = CollectionResponse.model_validate(col)
+    resp.document_count = count
     return resp
 
 
@@ -139,13 +196,14 @@ async def add_documents_to_collection(
     db: AsyncSession = Depends(get_db),
 ):
     """Adds workspace-owned documents to a collection without creating duplicates."""
-    stmt = select(Collection).where(
-        Collection.id == collection_id,
-        Collection.workspace_id == current_ws.id,
-    )
-    res = await db.execute(stmt)
-    col = res.scalar_one_or_none()
-
+    col = (
+        await db.execute(
+            select(Collection).where(
+                Collection.id == collection_id,
+                Collection.workspace_id == current_ws.id,
+            )
+        )
+    ).scalar_one_or_none()
     if not col:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found.")
 
@@ -153,23 +211,36 @@ async def add_documents_to_collection(
         return {"message": "Successfully added 0 document(s) to collection."}
 
     unique_doc_ids = list(dict.fromkeys(req.document_ids))
-    valid_docs_stmt = select(Document.id).where(
-        Document.id.in_(unique_doc_ids),
-        Document.workspace_id == current_ws.id,
+    valid_doc_ids = set(
+        (
+            await db.execute(
+                select(Document.id).where(
+                    Document.id.in_(unique_doc_ids),
+                    Document.workspace_id == current_ws.id,
+                )
+            )
+        )
+        .scalars()
+        .all()
     )
-    valid_doc_ids = set((await db.execute(valid_docs_stmt)).scalars().all())
     if len(valid_doc_ids) != len(unique_doc_ids):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="One or more documents were not found in the active workspace.",
         )
 
-    existing_stmt = select(CollectionDocument.document_id).where(
-        CollectionDocument.collection_id == col.id,
-        CollectionDocument.document_id.in_(unique_doc_ids),
+    existing_ids = set(
+        (
+            await db.execute(
+                select(CollectionDocument.document_id).where(
+                    CollectionDocument.collection_id == col.id,
+                    CollectionDocument.document_id.in_(unique_doc_ids),
+                )
+            )
+        )
+        .scalars()
+        .all()
     )
-    existing_ids = set((await db.execute(existing_stmt)).scalars().all())
-
     added_count = 0
     for doc_id in unique_doc_ids:
         if doc_id not in existing_ids:
@@ -178,6 +249,46 @@ async def add_documents_to_collection(
 
     await db.commit()
     return {"message": f"Successfully added {added_count} document(s) to collection."}
+
+
+@router.delete("/{collection_id}/documents/{document_id}", status_code=status.HTTP_200_OK)
+async def remove_document_from_collection(
+    collection_id: str,
+    document_id: str,
+    current_ws: Workspace = Depends(get_current_workspace),
+    _role=Depends(
+        require_workspace_role([WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.EDITOR])
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    """Removes a document association from a collection without deleting the document."""
+    col = (
+        await db.execute(
+            select(Collection).where(
+                Collection.id == collection_id,
+                Collection.workspace_id == current_ws.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not col:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found.")
+
+    assoc = (
+        await db.execute(
+            select(CollectionDocument).where(
+                CollectionDocument.collection_id == col.id,
+                CollectionDocument.document_id == document_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not assoc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Document not found in collection."
+        )
+
+    await db.delete(assoc)
+    await db.commit()
+    return {"message": "Document removed from collection."}
 
 
 @router.delete("/{collection_id}", status_code=status.HTTP_200_OK)
@@ -190,13 +301,14 @@ async def delete_collection(
     db: AsyncSession = Depends(get_db),
 ):
     """Deletes collection record (documents remain intact in workspace)."""
-    stmt = select(Collection).where(
-        Collection.id == collection_id,
-        Collection.workspace_id == current_ws.id,
-    )
-    res = await db.execute(stmt)
-    col = res.scalar_one_or_none()
-
+    col = (
+        await db.execute(
+            select(Collection).where(
+                Collection.id == collection_id,
+                Collection.workspace_id == current_ws.id,
+            )
+        )
+    ).scalar_one_or_none()
     if not col:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found.")
 
