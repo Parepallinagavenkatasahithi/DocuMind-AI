@@ -1,31 +1,14 @@
-# DocuMind AI — Troubleshooting Guide
+# Troubleshooting DocuMind AI
 
-## Common Diagnostics & Resolutions
+## CI & Formatting
+- GitHub Actions checks changed Python files with `black --check` and `ruff check` (excluding generated `backend/app/domain/` modules).
+- Ensure `email-validator` is installed (`pip install -r requirements.txt`) when running pytest locally.
 
-### 1. Database Connection & Migration Issues
-- **Symptom**: `OperationalError: no such table` or database locking.
-- **Cause**: Database has not run startup initialization or concurrency lock on SQLite.
-- **Resolution**:
-  - Run database migration/initialization: `python -c "import asyncio; from app.core.database import init_db; asyncio.run(init_db())"`
-  - For PostgreSQL production deployment, verify `DATABASE_URL` in environment variables and verify connection pool parameters in `app/core/config.py`.
+## Uploads & Ingestion
+- Empty (0-byte) files and spoofed binary extensions (`.pdf`, `.docx`, `.xlsx`) are rejected with HTTP `400`.
+- Use `GET /api/documents/{id}/chunks?page=<n>` to inspect pages beyond the 20-chunk preview.
 
-### 2. Frontend Dependency & Build Errors
-- **Symptom**: `'tsc' is not recognized as an internal or external command` or missing Vite plugins.
-- **Cause**: Fresh checkout without local `node_modules`.
-- **Resolution**:
-  - Run `npm install` inside `frontend/`.
-  - Re-run production build: `npm run build`.
-
-### 3. Document Parsing & OCR Fallback
-- **Symptom**: Scanned PDF or corrupt DOCX returns `[Scanned or Empty Document]`.
-- **Cause**: Selected file does not contain an embedded text layer.
-- **Resolution**:
-  - Ensure Tesseract OCR or OCR preprocessing filters in `backend/app/domain/advanced_parsers/ocr_skew_correction/` are enabled.
-  - Verify file MIME signature with `file-type` header inspection.
-
-### 4. Grounding & Citation Validation
-- **Symptom**: AI Assistant returns empty citations or flags ungrounded answer.
-- **Cause**: Retrieved passages fell below the strict cosine similarity threshold (`CONFIDENCE_THRESHOLD = 0.85`).
-- **Resolution**:
-  - Adjust top_k or enable Multi-Query / HyDE retrieval strategy in `backend/app/retrieval/strategies/`.
-  - Check the grounding confidence report in `/api/analytics/dashboard`.
+## Authentication & RBAC
+- Only `OWNER` and `ADMIN` roles can access `/api/audit/logs` or manage workspace member roles.
+- Only `OWNER`/`ADMIN`/`EDITOR` roles can upload, rename, archive, or delete documents and manage collections.
+- `VIEWER` accounts retain read and authenticated download access.
