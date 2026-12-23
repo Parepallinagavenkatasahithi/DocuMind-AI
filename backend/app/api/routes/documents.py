@@ -5,7 +5,12 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_user, get_current_workspace, get_db
+from app.api.deps import (
+    get_current_user,
+    get_current_workspace,
+    get_db,
+    require_workspace_role,
+)
 from app.audit.logger import AuditLogger
 from app.core.config import settings
 from app.ingestion.chunking.structural_chunker import StructuralChunker
@@ -20,11 +25,10 @@ from app.models.document import (
     DocumentVersion,
     ProcessingStatus,
 )
-from app.models.organization import Workspace
+from app.models.organization import Workspace, WorkspaceRole
 from app.models.user import User
 from app.retrieval.embeddings.provider import get_embedding_provider
 from app.schemas.document import (
-    DocumentCategoryUpdate,
     DocumentChunkResponse,
     DocumentDetailResponse,
     DocumentRename,
@@ -43,7 +47,10 @@ async def upload_document(
     category: Optional[DocumentCategory] = Form(DocumentCategory.OTHER),
     current_user: User = Depends(get_current_user),
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    _role=Depends(
+        require_workspace_role([WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.EDITOR])
+    ),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Uploads a document file and triggers the ingestion pipeline:
@@ -152,7 +159,7 @@ async def upload_document(
         resource_id=doc.id,
         workspace_id=current_ws.id,
         user_id=current_user.id,
-        details={"title": doc.title, "filename": sanitized_name, "status": doc.status.value}
+        details={"title": doc.title, "filename": sanitized_name, "status": doc.status.value},
     )
 
     await db.commit()
@@ -164,12 +171,11 @@ async def upload_document(
 async def list_documents(
     category: Optional[DocumentCategory] = None,
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """Lists all documents in the active workspace."""
     stmt = select(Document).where(
-        Document.workspace_id == current_ws.id,
-        Document.is_archived == False
+        Document.workspace_id == current_ws.id, Document.is_archived.is_(False)
     )
     if category:
         stmt = stmt.where(Document.category == category)
@@ -183,29 +189,34 @@ async def list_documents(
 async def get_document_detail(
     document_id: str,
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """Retrieves comprehensive details, version history, and chunk previews for a document."""
     stmt = select(Document).where(
-        Document.id == document_id,
-        Document.workspace_id == current_ws.id
+        Document.id == document_id, Document.workspace_id == current_ws.id
     )
     res = await db.execute(stmt)
     doc = res.scalar_one_or_none()
 
     if not doc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Document not found."
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
     # Load versions
-    ver_stmt = select(DocumentVersion).where(DocumentVersion.document_id == doc.id).order_by(DocumentVersion.version_number.asc())
+    ver_stmt = (
+        select(DocumentVersion)
+        .where(DocumentVersion.document_id == doc.id)
+        .order_by(DocumentVersion.version_number.asc())
+    )
     ver_res = await db.execute(ver_stmt)
     versions = ver_res.scalars().all()
 
     # Load chunks preview
-    chk_stmt = select(DocumentChunk).where(DocumentChunk.document_id == doc.id).order_by(DocumentChunk.chunk_index.asc()).limit(20)
+    chk_stmt = (
+        select(DocumentChunk)
+        .where(DocumentChunk.document_id == doc.id)
+        .order_by(DocumentChunk.chunk_index.asc())
+        .limit(20)
+    )
     chk_res = await db.execute(chk_stmt)
     chunks = chk_res.scalars().all()
     ver_resps = [DocumentVersionResponse.model_validate(v) for v in versions]
@@ -240,18 +251,19 @@ async def download_document(
     document_id: str,
     current_user: User = Depends(get_current_user),
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """Downloads original document file."""
     stmt = select(Document).where(
-        Document.id == document_id,
-        Document.workspace_id == current_ws.id
+        Document.id == document_id, Document.workspace_id == current_ws.id
     )
     res = await db.execute(stmt)
     doc = res.scalar_one_or_none()
 
     if not doc or not os.path.exists(doc.file_path):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found on storage server.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="File not found on storage server."
+        )
 
     await AuditLogger.log_event(
         db=db,
@@ -270,12 +282,14 @@ async def rename_document(
     document_id: str,
     req: DocumentRename,
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    _role=Depends(
+        require_workspace_role([WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.EDITOR])
+    ),
+    db: AsyncSession = Depends(get_db),
 ):
     """Renames document title."""
     stmt = select(Document).where(
-        Document.id == document_id,
-        Document.workspace_id == current_ws.id
+        Document.id == document_id, Document.workspace_id == current_ws.id
     )
     res = await db.execute(stmt)
     doc = res.scalar_one_or_none()
@@ -294,12 +308,14 @@ async def delete_document(
     document_id: str,
     current_user: User = Depends(get_current_user),
     current_ws: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db)
+    _role=Depends(
+        require_workspace_role([WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.EDITOR])
+    ),
+    db: AsyncSession = Depends(get_db),
 ):
     """Deletes document and associated chunks, versions, and file from storage."""
     stmt = select(Document).where(
-        Document.id == document_id,
-        Document.workspace_id == current_ws.id
+        Document.id == document_id, Document.workspace_id == current_ws.id
     )
     res = await db.execute(stmt)
     doc = res.scalar_one_or_none()
@@ -320,7 +336,7 @@ async def delete_document(
         resource_id=doc.id,
         workspace_id=current_ws.id,
         user_id=current_user.id,
-        details={"title": doc.title}
+        details={"title": doc.title},
     )
 
     await db.delete(doc)
