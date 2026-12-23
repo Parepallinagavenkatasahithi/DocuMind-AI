@@ -4,7 +4,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -54,7 +54,6 @@ async def upload_document(
     ),
     db: AsyncSession = Depends(get_db),
 ):
-    """Uploads a document file and runs the ingestion pipeline."""
     sanitized_name, file_type = validate_uploaded_file(file)
     _, file_path, file_size = await save_uploaded_file(file, current_ws.id)
 
@@ -97,7 +96,6 @@ async def upload_document(
         doc.page_count = parsed_doc.page_count
         chunks = StructuralChunker(target_chunk_size=400, overlap=50).chunk_document(parsed_doc)
         doc.chunk_count = len(chunks)
-
         emb_provider = get_embedding_provider()
         chunk_objects = []
         for c in chunks:
@@ -147,6 +145,87 @@ async def upload_document(
     return doc
 
 
+@router.post("/{document_id}/reindex", response_model=DocumentResponse)
+async def reindex_document(
+    document_id: str,
+    current_user: User = Depends(get_current_user),
+    current_ws: Workspace = Depends(get_current_workspace),
+    _role=Depends(
+        require_workspace_role([WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.EDITOR])
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    """Re-parses and re-indexes an existing document from its stored file."""
+    doc = (
+        await db.execute(
+            select(Document).where(
+                Document.id == document_id, Document.workspace_id == current_ws.id
+            )
+        )
+    ).scalar_one_or_none()
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    if not os.path.exists(doc.file_path):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Source file missing from storage."
+        )
+
+    await db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == doc.id))
+    await db.flush()
+
+    try:
+        parsed_doc = DocumentParserFactory.get_parser(doc.file_type).parse(doc.file_path)
+        doc.page_count = parsed_doc.page_count
+        chunks = StructuralChunker(target_chunk_size=400, overlap=50).chunk_document(parsed_doc)
+        doc.chunk_count = len(chunks)
+        emb_provider = get_embedding_provider()
+        texts = [c.content for c in chunks]
+        chunk_recs = []
+        for c in chunks:
+            rec = DocumentChunk(
+                document_id=doc.id,
+                chunk_index=c.chunk_index,
+                content=c.content,
+                page_number=c.page_number,
+                section_title=c.section_title,
+                paragraph_index=c.paragraph_index,
+                token_count=c.token_count,
+                chunk_metadata=c.metadata,
+            )
+            db.add(rec)
+            chunk_recs.append(rec)
+        await db.flush()
+
+        vectors = emb_provider.embed_batch(texts) if texts else []
+        for rec, vec in zip(chunk_recs, vectors):
+            db.add(
+                DocumentEmbedding(
+                    chunk_id=rec.id,
+                    provider=settings.EMBEDDING_PROVIDER,
+                    dimensions=len(vec),
+                    vector_data={"vector": vec},
+                )
+            )
+        doc.status = ProcessingStatus.READY
+        doc.status_message = "Document re-indexed and search-ready."
+    except Exception as e:
+        doc.status = ProcessingStatus.FAILED
+        doc.status_message = f"Re-indexing error: {str(e)}"
+
+    await AuditLogger.log_event(
+        db=db,
+        action=AuditAction.DOCUMENT_VERSION_CREATE,
+        resource_type="document",
+        resource_id=doc.id,
+        workspace_id=current_ws.id,
+        user_id=current_user.id,
+        details={"action": "reindex", "status": doc.status.value},
+    )
+    await db.commit()
+    await db.refresh(doc)
+    return doc
+
+
 @router.get("", response_model=List[DocumentResponse])
 async def list_documents(
     category: Optional[DocumentCategory] = None,
@@ -155,7 +234,6 @@ async def list_documents(
     current_ws: Workspace = Depends(get_current_workspace),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lists paginated documents in the active workspace."""
     stmt = select(Document).where(
         Document.workspace_id == current_ws.id, Document.is_archived.is_(False)
     )
@@ -171,7 +249,6 @@ async def get_document_detail(
     current_ws: Workspace = Depends(get_current_workspace),
     db: AsyncSession = Depends(get_db),
 ):
-    """Retrieves comprehensive details, version history, and chunk previews for a document."""
     doc = (
         await db.execute(
             select(Document).where(
@@ -239,7 +316,6 @@ async def list_document_chunks(
     current_ws: Workspace = Depends(get_current_workspace),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lists paginated chunks for a document with optional page filtering."""
     doc = (
         await db.execute(
             select(Document.id).where(
@@ -264,7 +340,6 @@ async def download_document(
     current_ws: Workspace = Depends(get_current_workspace),
     db: AsyncSession = Depends(get_db),
 ):
-    """Downloads original document file."""
     doc = (
         await db.execute(
             select(Document).where(
@@ -276,7 +351,6 @@ async def download_document(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="File not found on storage server."
         )
-
     await AuditLogger.log_event(
         db=db,
         action=AuditAction.DOCUMENT_DOWNLOAD,
@@ -298,7 +372,6 @@ async def rename_document(
     ),
     db: AsyncSession = Depends(get_db),
 ):
-    """Renames document title."""
     doc = (
         await db.execute(
             select(Document).where(
@@ -308,7 +381,6 @@ async def rename_document(
     ).scalar_one_or_none()
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
-
     doc.title = req.title
     await db.commit()
     await db.refresh(doc)
@@ -325,7 +397,6 @@ async def delete_document(
     ),
     db: AsyncSession = Depends(get_db),
 ):
-    """Deletes document and associated chunks, versions, and file from storage."""
     doc = (
         await db.execute(
             select(Document).where(
@@ -335,13 +406,11 @@ async def delete_document(
     ).scalar_one_or_none()
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
-
     if os.path.exists(doc.file_path):
         try:
             os.remove(doc.file_path)
         except OSError:
             pass
-
     await AuditLogger.log_event(
         db=db,
         action=AuditAction.DOCUMENT_DELETE,
