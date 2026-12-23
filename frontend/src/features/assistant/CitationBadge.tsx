@@ -1,41 +1,27 @@
-/**
- * DocuMind AI — CitationBadge
- * Clickable inline citation badge navigating to page coordinates.
- */
-
 import React from 'react';
-import { FileText, ChevronRight } from 'lucide-react';
+import { FileText } from 'lucide-react';
+import { Citation } from '../../types';
 
 interface CitationBadgeProps {
-  title?: string;
-  className?: string;
-  onAction?: (data: any) => void;
+  citation: Citation;
+  active?: boolean;
+  onClick: (citation: Citation) => void;
 }
 
-export const CitationBadge: React.FC<CitationBadgeProps> = ({ title = "Inline Citation Badge Component", className = "", onAction }) => {
-  return (
-    <div className={`bg-warm-surface border border-warm-border rounded-xl p-4 shadow-sm text-xs space-y-3 ${className}`}>
-      <div className="flex justify-between items-center border-b border-warm-border pb-2">
-        <h4 className="font-bold text-warm-text flex items-center gap-2">
-          <FileText className="w-4 h-4 text-olive" />
-          <span>{title}</span>
-        </h4>
-        <span className="text-[10px] bg-warm-bg border border-warm-border px-2 py-0.5 rounded text-warm-muted font-medium">
-          Component Active
-        </span>
-      </div>
-      <p className="text-warm-muted leading-relaxed">
-        Clickable inline citation badge navigating to page coordinates.
-      </p>
-      <div className="pt-2 flex justify-end">
-        <button
-          onClick={() => onAction && onAction({ component: "CitationBadge" })}
-          className="px-3 py-1.5 bg-warm-bg hover:bg-warm-subtle border border-warm-border rounded text-warm-text font-medium transition-colors flex items-center gap-1.5"
-        >
-          <span>Interact</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    </div>
-  );
-};
+export const CitationBadge: React.FC<CitationBadgeProps> = ({ citation, active, onClick }) => (
+  <button
+    type="button"
+    onClick={() => onClick(citation)}
+    aria-label={`Citation ${citation.citation_number}: ${citation.document_title}, page ${citation.page_number || 1}`}
+    className={`px-2 py-0.5 rounded text-[10px] font-semibold border inline-flex items-center gap-1 transition-colors ${
+      active
+        ? 'bg-olive text-white border-olive'
+        : 'bg-warm-surface border-warm-border text-olive hover:border-olive'
+    }`}
+  >
+    <FileText className="w-3 h-3" aria-hidden="true" />
+    <span>
+      [{citation.citation_number}] {citation.document_title} (p. {citation.page_number || 1})
+    </span>
+  </button>
+);
