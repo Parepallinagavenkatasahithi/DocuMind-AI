@@ -1,39 +1,47 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  FileText,
   ChevronLeft,
   ChevronRight,
   Download,
   Sparkles,
-  Layers,
   Clock,
-  Tag,
-  CheckCircle2,
   FileCheck,
-  Zap,
+  AlertCircle,
 } from 'lucide-react';
-import { apiRequest } from '../../services/api';
-import { DocumentCategory, DocumentItem, SummarizeResponse } from '../../types';
+import { apiDownloadBlob, apiRequest } from '../../services/api';
+import { DocumentChunk, DocumentItem, SummarizeResponse } from '../../types';
 
 export const DocumentViewerPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+
+  const initialPage = Math.max(1, Number(searchParams.get('page')) || 1);
   const [document, setDocument] = useState<DocumentItem | null>(null);
-  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [chunks, setChunks] = useState<DocumentChunk[]>([]);
+  const [currentPage, setCurrentPage] = useState<number>(initialPage);
+  const [detailLevel, setDetailLevel] = useState<'EXECUTIVE' | 'DETAILED' | 'BULLETS'>('EXECUTIVE');
   const [summaryData, setSummaryData] = useState<SummarizeResponse | null>(null);
   const [isSummarizing, setIsSummarizing] = useState(false);
+  const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    setCurrentPage(initialPage);
+  }, [initialPage]);
 
   useEffect(() => {
     const fetchDetail = async () => {
       if (!id) return;
       setIsLoading(true);
+      setError('');
       try {
         const data = await apiRequest<DocumentItem>(`/documents/${id}`);
         setDocument(data);
+        setChunks(data.chunks_preview || []);
       } catch (err) {
-        console.error('Failed loading document detail:', err);
+        setError(err instanceof Error ? err.message : 'Failed loading document.');
       } finally {
         setIsLoading(false);
       }
@@ -41,19 +49,38 @@ export const DocumentViewerPage: React.FC = () => {
     fetchDetail();
   }, [id]);
 
+  useEffect(() => {
+    if (!id) return;
+    apiRequest<DocumentChunk[]>(`/documents/${id}/chunks?page=${currentPage}&limit=50`)
+      .then((res) => setChunks(res))
+      .catch(() => {
+        // Keep preview fallback if /chunks is unavailable on older backend
+      });
+  }, [id, currentPage]);
+
   const handleSummarize = async () => {
     if (!id) return;
     setIsSummarizing(true);
+    setError('');
     try {
       const res = await apiRequest<SummarizeResponse>('/intelligence/summarize', {
         method: 'POST',
-        body: JSON.stringify({ document_id: id }),
+        body: JSON.stringify({ document_id: id, detail_level: detailLevel }),
       });
       setSummaryData(res);
-    } catch (err: any) {
-      alert(err.message || 'Failed summarizing document.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed summarizing document.');
     } finally {
       setIsSummarizing(false);
+    }
+  };
+
+  const handleDownload = async () => {
+    if (!document) return;
+    try {
+      await apiDownloadBlob(`/documents/${document.id}/download`, document.filename);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed downloading file.');
     }
   };
 
@@ -62,26 +89,42 @@ export const DocumentViewerPage: React.FC = () => {
   }
 
   if (!document) {
-    return <div className="p-8 text-center text-xs text-status-danger">Document not found.</div>;
+    return (
+      <div className="p-8 text-center text-xs text-status-danger">
+        {error || 'Document not found.'}
+      </div>
+    );
   }
 
-  const chunksOnCurrentPage = document.chunks_preview?.filter(
-    (c) => (c.page_number || 1) === currentPage
-  ) || document.chunks_preview || [];
+  const pageChunks = chunks.filter((c) => (c.page_number || 1) === currentPage);
+  const visibleChunks = pageChunks.length > 0 ? pageChunks : chunks;
 
   return (
     <div className="space-y-4 max-w-7xl mx-auto h-[calc(100vh-100px)] flex flex-col">
-      {/* Top Controls Bar */}
-      <div className="bg-warm-surface border border-warm-border rounded-xl p-3 px-4 flex items-center justify-between shadow-sm flex-shrink-0">
+      {error && (
+        <div
+          role="alert"
+          className="p-2.5 bg-status-danger/10 border border-status-danger/30 text-status-danger text-xs rounded-md flex items-center gap-2"
+        >
+          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <div className="bg-warm-surface border border-warm-border rounded-xl p-3 px-4 flex flex-wrap items-center justify-between gap-2 shadow-sm flex-shrink-0">
         <div className="flex items-center gap-3">
           <button
+            type="button"
+            aria-label="Back to documents"
             onClick={() => navigate('/app/documents')}
-            className="p-1.5 hover:bg-warm-bg border border-warm-border rounded text-warm-text transition-colors"
+            className="p-1.5 hover:bg-warm-bg border border-warm-border rounded text-warm-text"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
           <div>
-            <h2 className="text-sm font-bold text-warm-text truncate max-w-xs sm:max-w-md">{document.title}</h2>
+            <h2 className="text-sm font-bold text-warm-text truncate max-w-xs sm:max-w-md">
+              {document.title}
+            </h2>
             <div className="flex items-center gap-2 text-[11px] text-warm-muted">
               <span className="font-mono">{document.filename}</span>
               <span>•</span>
@@ -90,10 +133,11 @@ export const DocumentViewerPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Page Navigation & Actions */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 bg-warm-bg border border-warm-border rounded px-2 py-1 text-xs">
             <button
+              type="button"
+              aria-label="Previous page"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={currentPage <= 1}
               className="p-0.5 hover:text-olive disabled:opacity-30"
@@ -104,6 +148,8 @@ export const DocumentViewerPage: React.FC = () => {
               Page {currentPage} of {document.page_count || 1}
             </span>
             <button
+              type="button"
+              aria-label="Next page"
               onClick={() => setCurrentPage((p) => Math.min(document.page_count || 1, p + 1))}
               disabled={currentPage >= (document.page_count || 1)}
               className="p-0.5 hover:text-olive disabled:opacity-30"
@@ -112,69 +158,110 @@ export const DocumentViewerPage: React.FC = () => {
             </button>
           </div>
 
+          <select
+            aria-label="Summary detail level"
+            value={detailLevel}
+            onChange={(e) => setDetailLevel(e.target.value as 'EXECUTIVE' | 'DETAILED' | 'BULLETS')}
+            className="px-2 py-1.5 bg-warm-bg border border-warm-border rounded text-xs text-warm-text"
+          >
+            <option value="EXECUTIVE">Executive</option>
+            <option value="DETAILED">Detailed</option>
+            <option value="BULLETS">Bullets</option>
+          </select>
+
           <button
+            type="button"
             onClick={handleSummarize}
             disabled={isSummarizing}
-            className="px-3 py-1.5 bg-olive text-white rounded text-xs font-medium hover:bg-olive-hover transition-colors flex items-center gap-1.5"
+            className="px-3 py-1.5 bg-olive text-white rounded text-xs font-medium hover:bg-olive-hover flex items-center gap-1.5 disabled:opacity-50"
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>{isSummarizing ? 'Summarizing...' : 'Summarize'}</span>
           </button>
 
-          <a
-            href={`/api/documents/${document.id}/download`}
-            target="_blank"
-            rel="noreferrer"
-            className="p-1.5 hover:bg-warm-bg border border-warm-border rounded text-warm-text transition-colors"
+          <button
+            type="button"
+            onClick={handleDownload}
+            aria-label="Download original file"
+            className="p-1.5 hover:bg-warm-bg border border-warm-border rounded text-warm-text"
             title="Download Original File"
           >
             <Download className="w-4 h-4" />
-          </a>
+          </button>
         </div>
       </div>
 
-      {/* Main Split-Pane Content */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 flex-1 min-h-0">
-        {/* Left 2-Cols: Extracted Text & Highlighted Evidence */}
         <div className="lg:col-span-2 bg-warm-surface border border-warm-border rounded-xl p-6 shadow-sm overflow-y-auto space-y-6">
-          {/* Summary Box if triggered */}
           {summaryData && (
-            <div className="bg-olive-light/50 border border-olive/20 rounded-lg p-4 space-y-2 text-xs">
+            <div className="bg-olive-light/50 border border-olive/20 rounded-lg p-4 space-y-3 text-xs">
               <div className="flex items-center gap-1.5 text-olive font-semibold">
                 <FileCheck className="w-4 h-4" />
                 <span>Executive Summary</span>
               </div>
-              <p className="text-warm-text leading-relaxed">{summaryData.executive_summary}</p>
+              <p className="text-warm-text leading-relaxed whitespace-pre-line">
+                {summaryData.executive_summary}
+              </p>
+              {summaryData.key_points.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t border-olive/20">
+                  <p className="font-semibold text-warm-text">Key Points</p>
+                  <ul className="space-y-1 list-disc list-inside text-warm-text">
+                    {summaryData.key_points.map((kp, i) => (
+                      <li key={i}>
+                        <span className="font-semibold">{kp.title}:</span> {kp.description}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {summaryData.risks_and_obligations.length > 0 && (
+                <div className="space-y-1 pt-2 border-t border-olive/20">
+                  <p className="font-semibold text-terracotta">Risks &amp; Obligations</p>
+                  <ul className="space-y-1 list-disc list-inside text-warm-muted">
+                    {summaryData.risks_and_obligations.map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
 
-          {/* Extracted Page Text Chunks */}
           <div className="space-y-4">
             <h3 className="text-xs font-bold text-warm-muted uppercase tracking-wider border-b border-warm-border pb-2 flex items-center justify-between">
-              <span>Parsed Text & Structural Chunks — Page {currentPage}</span>
-              <span className="font-mono text-[10px] text-warm-muted">{chunksOnCurrentPage.length} chunks</span>
+              <span>Parsed Text &amp; Structural Chunks — Page {currentPage}</span>
+              <span className="font-mono text-[10px]">{visibleChunks.length} chunks</span>
             </h3>
-
-            {chunksOnCurrentPage.length === 0 ? (
-              <div className="py-8 text-center text-xs text-warm-muted">No text chunks recorded for page {currentPage}.</div>
+            {visibleChunks.length === 0 ? (
+              <div className="py-8 text-center text-xs text-warm-muted">
+                No text chunks recorded for page {currentPage}.
+              </div>
             ) : (
-              chunksOnCurrentPage.map((chunk) => (
-                <div key={chunk.id} className="bg-warm-bg border border-warm-border rounded-lg p-4 space-y-2 text-xs">
+              visibleChunks.map((chunk) => (
+                <div
+                  key={chunk.id}
+                  className="bg-warm-bg border border-warm-border rounded-lg p-4 space-y-2 text-xs"
+                >
                   <div className="flex justify-between items-center text-warm-muted border-b border-warm-border/60 pb-1.5">
-                    <span className="font-semibold text-warm-text text-[11px]">{chunk.section_title || 'Section Header'}</span>
+                    <span className="font-semibold text-warm-text text-[11px]">
+                      {chunk.section_title || 'Section Header'}
+                    </span>
                     <span className="font-mono text-[10px]">Chunk #{chunk.chunk_index}</span>
                   </div>
-                  <p className="text-warm-text leading-relaxed font-mono whitespace-pre-wrap">{chunk.content}</p>
+                  <p className="text-warm-text leading-relaxed font-mono whitespace-pre-wrap">
+                    {chunk.content}
+                  </p>
                 </div>
               ))
             )}
           </div>
         </div>
 
-        {/* Right 1-Col: Document Metadata & Version Selector */}
         <div className="bg-warm-surface border border-warm-border rounded-xl p-5 shadow-sm space-y-5 overflow-y-auto text-xs">
           <div>
-            <h3 className="font-bold text-warm-text text-sm mb-3 border-b border-warm-border pb-2">Document Intelligence</h3>
+            <h3 className="font-bold text-warm-text text-sm mb-3 border-b border-warm-border pb-2">
+              Document Intelligence
+            </h3>
             <div className="space-y-2 text-warm-muted">
               <div className="flex justify-between py-1 border-b border-warm-border/40">
                 <span>File Format</span>
@@ -194,12 +281,13 @@ export const DocumentViewerPage: React.FC = () => {
               </div>
               <div className="flex justify-between py-1 border-b border-warm-border/40">
                 <span>Classification Score</span>
-                <span className="text-status-success font-semibold">{Math.round(document.classification_confidence * 100)}%</span>
+                <span className="text-status-success font-semibold">
+                  {Math.round(document.classification_confidence * 100)}%
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Version History Selector */}
           <div>
             <h4 className="font-bold text-warm-text mb-2 flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-warm-muted" />
@@ -216,7 +304,9 @@ export const DocumentViewerPage: React.FC = () => {
                   }`}
                 >
                   <span>v{ver.version_number} — {ver.change_summary || 'Uploaded'}</span>
-                  <span className="text-[10px] font-mono">{new Date(ver.created_at).toLocaleDateString()}</span>
+                  <span className="text-[10px] font-mono">
+                    {new Date(ver.created_at).toLocaleDateString()}
+                  </span>
                 </div>
               ))}
             </div>
