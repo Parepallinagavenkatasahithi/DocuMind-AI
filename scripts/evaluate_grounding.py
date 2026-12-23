@@ -1,34 +1,37 @@
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend")))
 
 from app.rag.grounding_validator import GroundingValidator
 
+GROUNDING_CASES = [
+    ("Employees receive 24 days of annual leave [1].", True),
+    ("Up to 5 days of unused leave can carry over [1].", True),
+    ("I couldn't find enough information in the available documents.", True),
+    ("The company provides 100 days sabbatical and free cars.", False),
+    ("Completely unrelated astronomy galaxy nebula claim.", False),
+]
+
 
 def evaluate_grounding():
-    print("=== DocuMind AI Grounding & Hallucination Defense Benchmark ===")
     validator = GroundingValidator()
-
     chunks = [
-        {"id": "c1", "content": "Employees get 24 days of annual leave. Up to 5 days can carry over."}
+        {
+            "id": "c1",
+            "content": "Employees get 24 days of annual leave. Up to 5 days can carry over.",
+        }
     ]
-
-    # Test 1: Grounded answer
-    grounded_answer = "Employees receive 24 days of annual leave every year [1]."
-    is_grounded, score, warnings = validator.validate_answer(grounded_answer, chunks)
-    print(f"Test 1 (Grounded Answer): is_grounded={is_grounded}, score={score:.2f}")
-
-    # Test 2: Hallucinated assertion
-    hallucinated_answer = "The company provides 100 days of unlimited sabbatical and free tesla cars."
-    is_grounded_h, score_h, warnings_h = validator.validate_answer(hallucinated_answer, chunks, confidence_threshold=0.5)
-    print(f"Test 2 (Hallucinated Answer): is_grounded={is_grounded_h}, score={score_h:.2f}, warnings={warnings_h}")
-
-    success = is_grounded and not is_grounded_h
-    print(f"\nGrounding Evaluation Status: {'PASS' if success else 'FAIL'}")
-    return success
+    passed = 0
+    for answer, expected in GROUNDING_CASES:
+        is_grounded, _score, _warnings = validator.validate_answer(
+            answer, chunks, confidence_threshold=0.45
+        )
+        if is_grounded == expected:
+            passed += 1
+    print(f"Grounding Benchmark: {passed}/{len(GROUNDING_CASES)} passed")
+    return passed == len(GROUNDING_CASES)
 
 
 if __name__ == "__main__":
-    success = evaluate_grounding()
-    sys.exit(0 if success else 1)
+    sys.exit(0 if evaluate_grounding() else 1)
