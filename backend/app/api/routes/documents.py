@@ -1,10 +1,12 @@
 import hashlib
 import os
 from typing import List, Optional
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import (
     get_current_user,
     get_current_workspace,
@@ -52,27 +54,20 @@ async def upload_document(
     ),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    Uploads a document file and triggers the ingestion pipeline:
-    Validate -> Save -> Parse -> Chunk -> Embed -> Index -> Ready.
-    """
+    """Uploads a document file and runs the ingestion pipeline."""
     sanitized_name, file_type = validate_uploaded_file(file)
-    filename, file_path, file_size = await save_uploaded_file(file, current_ws.id)
+    _, file_path, file_size = await save_uploaded_file(file, current_ws.id)
 
-    # Compute SHA256 file hash
     sha256_hash = hashlib.sha256()
     with open(file_path, "rb") as f:
         for byte_block in iter(lambda: f.read(4096), b""):
             sha256_hash.update(byte_block)
     file_hash = sha256_hash.hexdigest()
 
-    doc_title = title if title else sanitized_name
-
-    # 1. Create Document Record
     doc = Document(
         workspace_id=current_ws.id,
         owner_id=current_user.id,
-        title=doc_title,
+        title=title if title else sanitized_name,
         filename=sanitized_name,
         file_path=file_path,
         file_type=file_type,
@@ -84,36 +79,27 @@ async def upload_document(
     db.add(doc)
     await db.flush()
 
-    # 2. Create Initial Version
-    ver = DocumentVersion(
-        document_id=doc.id,
-        version_number=1,
-        filename=sanitized_name,
-        file_path=file_path,
-        file_hash=file_hash,
-        file_size_bytes=file_size,
-        uploaded_by_id=current_user.id,
-        change_summary="Initial document upload",
+    db.add(
+        DocumentVersion(
+            document_id=doc.id,
+            version_number=1,
+            filename=sanitized_name,
+            file_path=file_path,
+            file_hash=file_hash,
+            file_size_bytes=file_size,
+            uploaded_by_id=current_user.id,
+            change_summary="Initial document upload",
+        )
     )
-    db.add(ver)
 
     try:
-        # 3. Parse Document
-        parser = DocumentParserFactory.get_parser(file_type)
-        parsed_doc = parser.parse(file_path)
+        parsed_doc = DocumentParserFactory.get_parser(file_type).parse(file_path)
         doc.page_count = parsed_doc.page_count
-        doc.status = ProcessingStatus.CHUNKING
-
-        # 4. Chunk Document
-        chunker = StructuralChunker(target_chunk_size=400, overlap=50)
-        chunks = chunker.chunk_document(parsed_doc)
+        chunks = StructuralChunker(target_chunk_size=400, overlap=50).chunk_document(parsed_doc)
         doc.chunk_count = len(chunks)
-        doc.status = ProcessingStatus.EMBEDDING
 
-        # 5. Generate Embeddings & Save Chunks
         emb_provider = get_embedding_provider()
         chunk_objects = []
-
         for c in chunks:
             chunk_rec = DocumentChunk(
                 document_id=doc.id,
@@ -127,27 +113,22 @@ async def upload_document(
             )
             db.add(chunk_rec)
             await db.flush()
-
-            # Generate embedding
             vec = emb_provider.embed_text(c.content)
-            emb_rec = DocumentEmbedding(
-                chunk_id=chunk_rec.id,
-                provider=settings.EMBEDDING_PROVIDER,
-                dimensions=len(vec),
-                vector_data={"vector": vec},
+            db.add(
+                DocumentEmbedding(
+                    chunk_id=chunk_rec.id,
+                    provider=settings.EMBEDDING_PROVIDER,
+                    dimensions=len(vec),
+                    vector_data={"vector": vec},
+                )
             )
-            db.add(emb_rec)
             chunk_objects.append({"content": c.content})
 
-        # 6. Auto-classify Category
-        classifier = ClassificationService()
-        cls_res = classifier.classify_document(doc.id, doc.title, chunk_objects)
+        cls_res = ClassificationService().classify_document(doc.id, doc.title, chunk_objects)
         doc.category = cls_res.category
         doc.classification_confidence = cls_res.confidence
-
         doc.status = ProcessingStatus.READY
         doc.status_message = "Document indexed and search-ready."
-
     except Exception as e:
         doc.status = ProcessingStatus.FAILED
         doc.status_message = f"Processing error: {str(e)}"
@@ -161,7 +142,6 @@ async def upload_document(
         user_id=current_user.id,
         details={"title": doc.title, "filename": sanitized_name, "status": doc.status.value},
     )
-
     await db.commit()
     await db.refresh(doc)
     return doc
@@ -170,19 +150,19 @@ async def upload_document(
 @router.get("", response_model=List[DocumentResponse])
 async def list_documents(
     category: Optional[DocumentCategory] = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     current_ws: Workspace = Depends(get_current_workspace),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lists all documents in the active workspace."""
+    """Lists paginated documents in the active workspace."""
     stmt = select(Document).where(
         Document.workspace_id == current_ws.id, Document.is_archived.is_(False)
     )
     if category:
         stmt = stmt.where(Document.category == category)
-    stmt = stmt.order_by(Document.created_at.desc())
-
-    res = await db.execute(stmt)
-    return res.scalars().all()
+    stmt = stmt.order_by(Document.created_at.desc()).offset(offset).limit(limit)
+    return (await db.execute(stmt)).scalars().all()
 
 
 @router.get("/{document_id}", response_model=DocumentDetailResponse)
@@ -192,35 +172,39 @@ async def get_document_detail(
     db: AsyncSession = Depends(get_db),
 ):
     """Retrieves comprehensive details, version history, and chunk previews for a document."""
-    stmt = select(Document).where(
-        Document.id == document_id, Document.workspace_id == current_ws.id
-    )
-    res = await db.execute(stmt)
-    doc = res.scalar_one_or_none()
-
+    doc = (
+        await db.execute(
+            select(Document).where(
+                Document.id == document_id, Document.workspace_id == current_ws.id
+            )
+        )
+    ).scalar_one_or_none()
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
-    # Load versions
-    ver_stmt = (
-        select(DocumentVersion)
-        .where(DocumentVersion.document_id == doc.id)
-        .order_by(DocumentVersion.version_number.asc())
+    versions = (
+        (
+            await db.execute(
+                select(DocumentVersion)
+                .where(DocumentVersion.document_id == doc.id)
+                .order_by(DocumentVersion.version_number.asc())
+            )
+        )
+        .scalars()
+        .all()
     )
-    ver_res = await db.execute(ver_stmt)
-    versions = ver_res.scalars().all()
-
-    # Load chunks preview
-    chk_stmt = (
-        select(DocumentChunk)
-        .where(DocumentChunk.document_id == doc.id)
-        .order_by(DocumentChunk.chunk_index.asc())
-        .limit(20)
+    chunks = (
+        (
+            await db.execute(
+                select(DocumentChunk)
+                .where(DocumentChunk.document_id == doc.id)
+                .order_by(DocumentChunk.chunk_index.asc())
+                .limit(20)
+            )
+        )
+        .scalars()
+        .all()
     )
-    chk_res = await db.execute(chk_stmt)
-    chunks = chk_res.scalars().all()
-    ver_resps = [DocumentVersionResponse.model_validate(v) for v in versions]
-    chk_resps = [DocumentChunkResponse.model_validate(c) for c in chunks]
 
     return DocumentDetailResponse(
         id=doc.id,
@@ -241,9 +225,36 @@ async def get_document_detail(
         is_archived=doc.is_archived,
         created_at=doc.created_at,
         updated_at=doc.updated_at,
-        versions=ver_resps,
-        chunks_preview=chk_resps,
+        versions=[DocumentVersionResponse.model_validate(v) for v in versions],
+        chunks_preview=[DocumentChunkResponse.model_validate(c) for c in chunks],
     )
+
+
+@router.get("/{document_id}/chunks", response_model=List[DocumentChunkResponse])
+async def list_document_chunks(
+    document_id: str,
+    page: Optional[int] = Query(default=None, ge=1),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    current_ws: Workspace = Depends(get_current_workspace),
+    db: AsyncSession = Depends(get_db),
+):
+    """Lists paginated chunks for a document with optional page filtering."""
+    doc = (
+        await db.execute(
+            select(Document.id).where(
+                Document.id == document_id, Document.workspace_id == current_ws.id
+            )
+        )
+    ).scalar_one_or_none()
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    stmt = select(DocumentChunk).where(DocumentChunk.document_id == document_id)
+    if page is not None:
+        stmt = stmt.where(DocumentChunk.page_number == page)
+    stmt = stmt.order_by(DocumentChunk.chunk_index.asc()).offset(offset).limit(limit)
+    return (await db.execute(stmt)).scalars().all()
 
 
 @router.get("/{document_id}/download")
@@ -254,12 +265,13 @@ async def download_document(
     db: AsyncSession = Depends(get_db),
 ):
     """Downloads original document file."""
-    stmt = select(Document).where(
-        Document.id == document_id, Document.workspace_id == current_ws.id
-    )
-    res = await db.execute(stmt)
-    doc = res.scalar_one_or_none()
-
+    doc = (
+        await db.execute(
+            select(Document).where(
+                Document.id == document_id, Document.workspace_id == current_ws.id
+            )
+        )
+    ).scalar_one_or_none()
     if not doc or not os.path.exists(doc.file_path):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="File not found on storage server."
@@ -273,7 +285,6 @@ async def download_document(
         workspace_id=current_ws.id,
         user_id=current_user.id,
     )
-
     return FileResponse(doc.file_path, filename=doc.filename)
 
 
@@ -288,12 +299,13 @@ async def rename_document(
     db: AsyncSession = Depends(get_db),
 ):
     """Renames document title."""
-    stmt = select(Document).where(
-        Document.id == document_id, Document.workspace_id == current_ws.id
-    )
-    res = await db.execute(stmt)
-    doc = res.scalar_one_or_none()
-
+    doc = (
+        await db.execute(
+            select(Document).where(
+                Document.id == document_id, Document.workspace_id == current_ws.id
+            )
+        )
+    ).scalar_one_or_none()
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
@@ -314,12 +326,13 @@ async def delete_document(
     db: AsyncSession = Depends(get_db),
 ):
     """Deletes document and associated chunks, versions, and file from storage."""
-    stmt = select(Document).where(
-        Document.id == document_id, Document.workspace_id == current_ws.id
-    )
-    res = await db.execute(stmt)
-    doc = res.scalar_one_or_none()
-
+    doc = (
+        await db.execute(
+            select(Document).where(
+                Document.id == document_id, Document.workspace_id == current_ws.id
+            )
+        )
+    ).scalar_one_or_none()
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
@@ -338,7 +351,6 @@ async def delete_document(
         user_id=current_user.id,
         details={"title": doc.title},
     )
-
     await db.delete(doc)
     await db.commit()
     return {"message": "Document successfully deleted."}
