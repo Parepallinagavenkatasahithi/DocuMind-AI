@@ -2,6 +2,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 from app.api.deps import (
     get_current_user,
     get_current_workspace,
@@ -75,18 +76,14 @@ async def create_workspace(
 async def list_workspace_members(
     current_ws: Workspace = Depends(get_current_workspace), db: AsyncSession = Depends(get_db)
 ):
-    """Lists all members and assigned roles in current workspace."""
-    stmt = select(WorkspaceMember).where(WorkspaceMember.workspace_id == current_ws.id)
+    """Lists all members and assigned roles in current workspace using eager user loading."""
+    stmt = (
+        select(WorkspaceMember)
+        .options(selectinload(WorkspaceMember.user))
+        .where(WorkspaceMember.workspace_id == current_ws.id)
+    )
     res = await db.execute(stmt)
-    members = res.scalars().all()
-
-    # Load user details for each member
-    for m in members:
-        user_stmt = select(User).where(User.id == m.user_id)
-        user_res = await db.execute(user_stmt)
-        m.user = user_res.scalar_one_or_none()
-
-    return members
+    return res.scalars().all()
 
 
 @router.put("/members/{member_id}/role", response_model=WorkspaceMemberResponse)
