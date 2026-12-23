@@ -1,41 +1,68 @@
-/**
- * DocuMind AI — DocumentMetadataSidebar
- * Renders file size, category, page count, and classification confidence.
- */
-
 import React from 'react';
-import { FileText, ChevronRight } from 'lucide-react';
+import { Clock, FileText } from 'lucide-react';
+import { DocumentItem } from '../../types';
 
 interface DocumentMetadataSidebarProps {
-  title?: string;
-  className?: string;
-  onAction?: (data: any) => void;
+  document: DocumentItem;
 }
 
-export const DocumentMetadataSidebar: React.FC<DocumentMetadataSidebarProps> = ({ title = "Document Metadata Inspector Sidebar", className = "", onAction }) => {
-  return (
-    <div className={`bg-warm-surface border border-warm-border rounded-xl p-4 shadow-sm text-xs space-y-3 ${className}`}>
-      <div className="flex justify-between items-center border-b border-warm-border pb-2">
-        <h4 className="font-bold text-warm-text flex items-center gap-2">
-          <FileText className="w-4 h-4 text-olive" />
-          <span>{title}</span>
-        </h4>
-        <span className="text-[10px] bg-warm-bg border border-warm-border px-2 py-0.5 rounded text-warm-muted font-medium">
-          Component Active
-        </span>
-      </div>
-      <p className="text-warm-muted leading-relaxed">
-        Renders file size, category, page count, and classification confidence.
-      </p>
-      <div className="pt-2 flex justify-end">
-        <button
-          onClick={() => onAction && onAction({ component: "DocumentMetadataSidebar" })}
-          className="px-3 py-1.5 bg-warm-bg hover:bg-warm-subtle border border-warm-border rounded text-warm-text font-medium transition-colors flex items-center gap-1.5"
-        >
-          <span>Interact</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
+export const DocumentMetadataSidebar: React.FC<DocumentMetadataSidebarProps> = ({ document }) => (
+  <aside className="bg-warm-surface border border-warm-border rounded-xl p-5 shadow-sm space-y-5 overflow-y-auto text-xs">
+    <div>
+      <h3 className="font-bold text-warm-text text-sm mb-3 border-b border-warm-border pb-2 flex items-center gap-2">
+        <FileText className="w-4 h-4 text-olive" />
+        <span>Document Metadata</span>
+      </h3>
+      <dl className="space-y-2 text-warm-muted">
+        <div className="flex justify-between py-1 border-b border-warm-border/40">
+          <dt>Format</dt>
+          <dd className="font-mono text-warm-text font-semibold">{document.file_type}</dd>
+        </div>
+        <div className="flex justify-between py-1 border-b border-warm-border/40">
+          <dt>Category</dt>
+          <dd className="text-olive font-semibold">{document.category}</dd>
+        </div>
+        <div className="flex justify-between py-1 border-b border-warm-border/40">
+          <dt>Pages</dt>
+          <dd className="text-warm-text font-semibold">{document.page_count}</dd>
+        </div>
+        <div className="flex justify-between py-1 border-b border-warm-border/40">
+          <dt>Chunks</dt>
+          <dd className="text-warm-text font-semibold">{document.chunk_count}</dd>
+        </div>
+        <div className="flex justify-between py-1 border-b border-warm-border/40">
+          <dt>Size</dt>
+          <dd className="font-mono text-warm-text">{Math.round(document.file_size_bytes / 1024)} KB</dd>
+        </div>
+        <div className="flex justify-between py-1">
+          <dt>SHA-256</dt>
+          <dd className="font-mono text-[10px] text-warm-text truncate max-w-[120px]" title={document.file_hash}>
+            {document.file_hash}
+          </dd>
+        </div>
+      </dl>
     </div>
-  );
-};
+
+    {document.versions && document.versions.length > 0 && (
+      <div>
+        <h4 className="font-bold text-warm-text mb-2 flex items-center gap-1.5">
+          <Clock className="w-3.5 h-3.5 text-warm-muted" />
+          <span>Versions ({document.versions.length})</span>
+        </h4>
+        <ul className="space-y-1.5">
+          {document.versions.map((ver) => (
+            <li
+              key={ver.id}
+              className="p-2 rounded border border-warm-border bg-warm-bg flex justify-between items-center"
+            >
+              <span className="truncate">v{ver.version_number} — {ver.change_summary || 'Uploaded'}</span>
+              <span className="text-[10px] font-mono text-warm-muted">
+                {new Date(ver.created_at).toLocaleDateString()}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )}
+  </aside>
+);
