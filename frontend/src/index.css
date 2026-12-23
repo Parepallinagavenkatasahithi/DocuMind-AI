@@ -1,3 +1,4 @@
+/* Custom accessible focus rings and editorial scrollbars */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -6,9 +7,12 @@
   body {
     @apply bg-warm-bg text-warm-text antialiased font-sans;
   }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-olive;
+  }
 }
 
-/* Custom scrollbars for clean editorial feel */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
