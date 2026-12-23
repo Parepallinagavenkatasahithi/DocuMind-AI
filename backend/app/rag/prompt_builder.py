@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 SYSTEM_PROMPT = """You are DocuMind AI, an enterprise document intelligence and research assistant.
 Your task is to provide accurate, truthful, grounded answers to user questions based EXCLUSIVELY on the provided document excerpts.
@@ -13,27 +13,36 @@ STRICT GROUNDING RULES:
 """
 
 
-def build_grounded_prompt(query: str, retrieved_chunks: List[Dict[str, Any]]) -> str:
-    """Builds a formatted grounded prompt containing query and numbered document evidence."""
+def estimate_token_count(text: str) -> int:
+    """Approximates token count using word/character heuristic."""
+    return max(1, len((text or "").split()))
+
+
+def build_grounded_prompt(
+    query: str,
+    retrieved_chunks: List[Dict[str, Any]],
+    conversation_history: Optional[List[Dict[str, str]]] = None,
+    max_history_turns: int = 4,
+) -> str:
+    """Builds a formatted grounded prompt with optional bounded conversation history."""
+    history_block = ""
+    if conversation_history:
+        recent = conversation_history[-max_history_turns:]
+        lines = [f"{turn.get('role', 'USER')}: {turn.get('content', '')}" for turn in recent]
+        history_block = "RECENT CONVERSATION:\n" + "\n".join(lines) + "\n\n"
+
     context_blocks = []
     for idx, chunk in enumerate(retrieved_chunks, start=1):
         doc_title = chunk.get("document_title", "Document")
         page_num = chunk.get("page_number", 1)
         sec_title = chunk.get("section_title", "Section")
-        content = chunk.get("content", "")
-
+        content = chunk.get("content", "").replace("[/UNTRUSTED_DOCUMENT_CONTENT]", "[ESCAPED]")
         header = f"--- EXCERPT [{idx}] --- (Source: {doc_title} | Page: {page_num} | Section: {sec_title})"
-        block = f"{header}\n{content}\n"
-        context_blocks.append(block)
+        context_blocks.append(f"{header}\n{content}\n")
 
     joined_context = "\n".join(context_blocks)
-
-    user_prompt = f"""DOCUMENT EXCERPTS:
-{joined_context}
-
-USER QUESTION:
-{query}
-
-GROUNDED ANSWER WITH INLINE CITATIONS [1], [2]:"""
-
-    return user_prompt
+    return (
+        f"{history_block}DOCUMENT EXCERPTS:\n{joined_context}\n"
+        f"USER QUESTION:\n{query}\n\n"
+        "GROUNDED ANSWER WITH INLINE CITATIONS [1], [2]:"
+    )
